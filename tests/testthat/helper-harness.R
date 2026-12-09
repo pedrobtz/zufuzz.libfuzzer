@@ -303,3 +303,40 @@ run_driver_calls <- function(calls) {
   lines <- if (file.exists(out)) trimws(readLines(out, warn = FALSE))
   list(status = res$status, lines = lines, stderr = res$stderr)
 }
+
+# Writes each of `inputs` (raw vectors) to `wd` as in-1, in-2, ... and
+# returns their names, for libFuzzer's individual-files mode (and run-once),
+# which runs exactly those inputs, in that order, once each.
+input_files <- function(wd, inputs) {
+  names <- sprintf("in-%d", seq_along(inputs))
+  for (i in seq_along(inputs)) {
+    writeBin(inputs[[i]], file.path(wd, names[[i]]))
+  }
+  names
+}
+
+# The sidecar of the artifact named `name` in a campaign's artifact
+# directory.
+sidecar_of <- function(res, name) {
+  jsonlite::read_json(
+    file.path(res$artifact_dir, paste0(name, ".json")),
+    simplifyVector = TRUE
+  )
+}
+
+# The fingerprint run-once gives `input` under `harness` (engine "none"),
+# from the sidecar it writes: the oracle for the companion's.
+run_once_fingerprint <- function(harness, input) {
+  wd <- campaign_dir()
+  res <- run_harness(
+    harness,
+    input_files(wd, list(input)),
+    env = c(ZUFLF_TEST_ENGINE = "none"),
+    wd = wd,
+    corpus = FALSE
+  )
+  testthat::expect_identical(res$status, 0L)
+  name <- paste0("crash-", sha1_of(input))
+  testthat::expect_identical(res$artifacts, name)
+  sidecar_of(res, name)$fingerprint
+}
