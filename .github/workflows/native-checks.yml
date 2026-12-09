@@ -1,0 +1,74 @@
+# The compiled code (bridge.cpp and the vendored libFuzzer) under UBSan,
+# ASan, valgrind, LTO and rchk, plus GCC's analyzer, CRAN's special checks
+# and the vendored-tree guard. Quick on pull requests; full on the weekly
+# schedule, a manual dispatch and a pull request labelled `full-ci`.
+# `profile` goes to the workflows it changes: quick skips the asan
+# containers, valgrind and cran-special. gctorture has its own caller,
+# gctorture.yml.
+on:
+  # No `push:`. A pull request already checks its merge with main.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The full set runs weekly and on demand:
+  # `gh workflow run native-checks.yml --ref main`.
+  schedule:
+    - cron: "47 4 * * 1"
+  workflow_dispatch:
+
+name: native-checks
+
+permissions: read-all
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  sanitizers:
+    uses: pedrobtz/r-actions/.github/workflows/sanitizers.yml@v1
+    with:
+      asan: true
+      profile: auto
+
+  valgrind:
+    uses: pedrobtz/r-actions/.github/workflows/valgrind.yml@v1
+    with:
+      profile: auto
+
+  lto:
+    uses: pedrobtz/r-actions/.github/workflows/lto.yml@v1
+
+  rchk:
+    uses: pedrobtz/r-actions/.github/workflows/rchk.yml@v1
+    with:
+      # zufuzz is not on CRAN, and the rchk image reads no Remotes:.
+      github-packages: |
+        pedrobtz/zufuzz
+      # libFuzzer calls no R API, so rchk has nothing to find in it; the
+      # bridge is what it analyses.
+      exclude-objects: |
+        libfuzzer/*.o
+
+  # -fanalyzer reads C only, and src/ has none yet: the job says so and
+  # passes. It is here for the C the bridge may grow.
+  analyzers:
+    uses: pedrobtz/r-actions/.github/workflows/analyzers.yml@v1
+
+  # Its compiled-code NOTEs about abort, exit and stderr are expected: that
+  # is the package's purpose (zufuzz design §13, CLAUDE.md).
+  cran-special:
+    uses: pedrobtz/r-actions/.github/workflows/cran-special.yml@v1
+    with:
+      profile: auto
+
+  # src/libfuzzer/ is the pinned LLVM release's file subset:
+  # tools/vendor/verify re-downloads the release and compares, and a pull
+  # request that changes the tree must change VERSION and the checksums.
+  vendor:
+    uses: pedrobtz/r-actions/.github/workflows/vendor.yml@v1
+    with:
+      vendor-dir: src/libfuzzer
+      verify: tools/vendor/verify
+      must-update: |
+        src/libfuzzer/VERSION
+        tools/vendor/checksums.sha256
