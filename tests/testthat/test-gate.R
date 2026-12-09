@@ -103,21 +103,24 @@ test_that("a finding's fingerprint is the same under the companion, AFL++ and re
   expect_identical(replayed$fingerprint, companion)
   expect_true(replayed$confirmed)
 
-  # AFL++: one execution of the same bytes by afl-showmap, through AFL's
-  # fork server, with the harness as zufuzz's worker (engine = "auto").
-  # Where AFL++ is installed: R-CMD-check.yaml's afl-engine job.
-  showmap <- Sys.which("afl-showmap")
-  skip_if(!nzchar(showmap), "afl-showmap is not installed (afl-engine job)")
+  # AFL++: afl-tmin runs the same bytes through AFL's fork server, with the
+  # harness as zufuzz's worker (engine = "auto"), which writes the sidecar
+  # on its first execution, of the whole input; the environment is what
+  # zufuzz's own minimize() gives afl-tmin. Where AFL++ is installed:
+  # R-CMD-check.yaml's afl-engine job.
+  tmin <- Sys.which("afl-tmin")
+  skip_if(!nzchar(tmin), "afl-tmin is not installed (afl-engine job)")
   afl_dir <- tempfile("zflf-afl-")
   dir.create(afl_dir)
   afl <- processx::run(
-    showmap,
+    tmin,
     c(
-      "-q",
+      "-i",
+      artifact,
+      "-o",
+      file.path(afl_dir, "minimized"),
       "-t",
       "60000",
-      "-o",
-      file.path(afl_dir, "map"),
       "--",
       file.path(R.home("bin"), "Rscript"),
       "--vanilla",
@@ -126,15 +129,20 @@ test_that("a finding's fingerprint is the same under the companion, AFL++ and re
     env = harness_env(c(
       ZUFLF_TEST_ENGINE = "auto",
       ZUFUZZ_ARTIFACT_DIR = afl_dir,
+      R_NO_SEGV_HANDLER = "1",
+      AFL_SKIP_BIN_CHECK = "1",
       AFL_SKIP_CPUFREQ = "1",
       AFL_NO_UI = "1"
     )),
-    stdin = artifact,
     error_on_status = FALSE,
-    timeout = 300
+    timeout = 600
   )
   sidecar <- file.path(afl_dir, paste0(name, ".json"))
-  expect_true(file.exists(sidecar), label = afl$stderr)
+  expect_true(
+    file.exists(sidecar),
+    info = paste(afl$status, afl$stdout, afl$stderr, sep = "\n")
+  )
+  skip_if_not(file.exists(sidecar))
   worker <- jsonlite::read_json(sidecar, simplifyVector = TRUE)
   expect_identical(worker$engine, "afl")
   expect_identical(worker$fingerprint, companion)

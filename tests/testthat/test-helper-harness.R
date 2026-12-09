@@ -9,20 +9,51 @@ test_that("campaign tests run, rather than skip, on CI", {
   expect_false(is.na(companion_lib()))
 })
 
-test_that("an installed copy missing a function of the namespace is not current", {
-  lib <- withr::local_tempdir()
-  dir.create(file.path(lib, "zufuzz.libfuzzer", "R"), recursive = TRUE)
-  index <- file.path(lib, "zufuzz.libfuzzer", "R", "zufuzz.libfuzzer.rdx")
+test_that("an installed copy is current only with the namespace's own functions", {
   ns <- asNamespace("zufuzz.libfuzzer")
   fns <- Filter(
     function(nm) is.function(get(nm, envir = ns)),
     ls(ns, all.names = TRUE)
   )
-  vars <- stats::setNames(vector("list", length(fns)), fns)
-  saveRDS(list(variables = vars), index)
+  # A library holding a lazy-load database of `env`, as R CMD INSTALL
+  # writes one.
+  library_of <- function(env) {
+    lib <- withr::local_tempdir(.local_envir = parent.frame())
+    dir.create(file.path(lib, "zufuzz.libfuzzer", "R"), recursive = TRUE)
+    tools:::makeLazyLoadDB(
+      env,
+      file.path(lib, "zufuzz.libfuzzer", "R", "zufuzz.libfuzzer")
+    )
+    lib
+  }
+  copy <- function() {
+    env <- new.env()
+    for (nm in fns) {
+      assign(nm, get(nm, envir = ns), envir = env)
+    }
+    env
+  }
+
+  lib <- library_of(copy())
   expect_identical(installed_companion_lib(lib), lib)
-  saveRDS(list(variables = vars[-1L]), index)
-  expect_identical(installed_companion_lib(lib), NA_character_)
+
+  missing <- copy()
+  rm(list = fns[[1L]], envir = missing)
+  expect_identical(installed_companion_lib(library_of(missing)), NA_character_)
+
+  # The E2 case: the same names, an older libfuzzer_engine().
+  older <- copy()
+  assign(
+    "libfuzzer_engine",
+    function(run_input, args, harness, wrapper) NULL,
+    envir = older
+  )
+  expect_identical(installed_companion_lib(library_of(older)), NA_character_)
+
+  edited <- copy()
+  body(edited$shell_quote) <- quote(x)
+  expect_identical(installed_companion_lib(library_of(edited)), NA_character_)
+
   expect_identical(
     installed_companion_lib(withr::local_tempdir()),
     NA_character_

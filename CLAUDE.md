@@ -265,8 +265,13 @@ Established by E2:
   same inputs, through the fixtures' `ZUFLF_TEST_ENGINE` (`"none"` for
   run-once, `"auto"` for an AFL++ worker), in libFuzzer's individual-files
   mode (`input_files()`), which runs exactly the inputs given, in order.
-  The AFL++ half of the cross-engine test needs `afl-showmap`: it runs on
+  The AFL++ half of the cross-engine test needs `afl-tmin`: it runs on
   `R-CMD-check.yaml`'s `afl-engine` job and skips elsewhere.
+- **An installed copy is current only if its R functions are the
+  namespace's**, names, formals and bodies (`installed_companion_lib()`);
+  with `ZUFLF_TEST_INSTALL=true` the helper always builds from the source
+  tree. Names alone let gctorture.yml's cached library run E1's bridge
+  under E2's tests.
 - `test-bridge.R`, `test-signals.R`, `test-reexec.R` and `test-wrapper.R`
   are E1's; the first three skip under `devtools::test()` unless the
   installed copy is current (see Commands).
