@@ -34,3 +34,18 @@
    fun:psll_handle
    fun:ps__find_if_env
 }
+
+# R's own: R_compress1() (connections.c) keeps one libdeflate compressor
+# in a static for the life of the process, which memcheck reports as
+# "possibly lost" at exit. test-helper-harness.R reaches it through
+# tools:::makeLazyLoadDB(), building an installed copy to test the helper
+# (seen on PR #19, the first full run since E2 added that test). The stack
+# runs through R's serialize.c, not zufuzz.libfuzzer.so.
+{
+   r-compress1-static-libdeflate-compressor
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:malloc
+   fun:libdeflate_alloc_compressor_ex
+   fun:R_compress1
+}

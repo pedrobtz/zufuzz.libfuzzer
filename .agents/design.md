@@ -169,6 +169,15 @@ into zufuzz's design when it next changes:
   through every error, by VmRSS on Linux and by physical footprint on
   macOS, whose RSS falls as the system compresses an idle process's pages.
 
+- **The companion passes `-detect_leaks=0` first** (Gate A, 2026-12-10,
+  #20): under any sanitizer runtime libFuzzer re-runs every input on which
+  R allocates more than it frees (nearly all of them) until it gives up
+  after 1000 attempts, which breaks per-input controls and `coverage_out`
+  against run-once; under zufuzz's `ASAN_OPTIONS=detect_leaks=0` that
+  re-run detects nothing, and a `leak-` artifact is not a zufuzz finding.
+  `driver_argv()` puts it right after argv[0], so a user's later
+  `-detect_leaks=1` still wins. To be carried into zufuzz's §4 and §10.
+
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying
 [s1]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#second--third-revision-the-packaging

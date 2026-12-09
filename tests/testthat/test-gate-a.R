@@ -696,3 +696,31 @@ for (config in c("plain", "ASan preloaded")) {
     })
   }
 }
+
+test_that("Gate A (ASan preloaded): -detect_leaks=1 brings back libFuzzer's re-runs (the flag is the cause)", {
+  skip_if(
+    current_gctorture_step() > 0L,
+    "Gate A compares platforms, not GC safety; R-CMD-check and platforms run it"
+  )
+  skip_without_installed_companion()
+  env <- asan_preload()
+  skip_if(is.null(env), asan_preload_why())
+  wd <- campaign_dir()
+  log <- file.path(wd, "controls.log")
+  res <- run_harness(
+    "harness-controls.R",
+    c(
+      input_files(wd, list(charToRaw("a"), charToRaw("b"), charToRaw("a"))),
+      "-detect_leaks=1"
+    ),
+    env = c(env, ZUFLF_TEST_LOG = log),
+    wd = wd,
+    corpus = FALSE
+  )
+  expect_identical(res$status, 0L)
+  # An input that allocated more than it freed runs twice: what the
+  # companion's leading -detect_leaks=0 prevents by default.
+  inputs <- sub(" .*", "", readLines(log))
+  expect_gt(length(inputs), 3L)
+  expect_identical(unique(inputs), c("a", "b"))
+})

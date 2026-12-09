@@ -247,6 +247,16 @@ Established by E2:
 - **`zflf_run_driver` takes three arguments**: argv, `run_input` and
   `coverage` (a function or NULL).
 
+Established by Gate A:
+
+- **argv[1] is `-detect_leaks=0`** (`driver_argv()`). Never drop it: under
+  any sanitizer runtime libFuzzer would run each input R allocates in
+  twice, and `before_each`, `rng_seed`, `gc_torture` and `coverage_out`
+  would no longer match run-once (#20). A user's later `-detect_leaks=1`
+  wins, by design.
+- **A quick-tier stage is not seen under ASan.** The asan jobs run only
+  in the full profile; #20 hid in E2 (quick) until Gate A's full run.
+
 - **`NEWS.md`'s heading is `# zufuzz.libfuzzer 0.0.0.9000`**: R 4.6 reads
   no entries under "(development version)" and `R CMD check` NOTEs it.
 

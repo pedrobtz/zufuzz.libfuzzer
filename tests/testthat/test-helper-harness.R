@@ -152,6 +152,9 @@ test_that("Gate A's ASan preload is a sanitizer runtime in the child, and only t
 
 test_that("Gate A's ASan configuration is never silently absent where required", {
   withr::local_envvar(ZUFLF_GATE_A_PRELOAD = "required")
-  skip_if(is.na(asan_preload_why()), "the configuration exists here")
-  expect_error(asan_preload(), "ZUFLF_GATE_A_PRELOAD=required, but ")
+  if (is.na(asan_preload_why())) {
+    expect_false(is.null(asan_preload()))
+  } else {
+    expect_error(asan_preload(), "ZUFLF_GATE_A_PRELOAD=required, but ")
+  }
 })
