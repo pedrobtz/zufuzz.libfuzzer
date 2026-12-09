@@ -30,7 +30,18 @@ test_that("-fork with -ignore_crashes keeps going and collects several crashes",
     ),
     wd = wd
   )
-  expect_identical(res$status, 0L)
+  # The parent exits with the last job's code (FuzzerFork.cpp, "Use the
+  # exit code from the last child process"): 0 or 77 by which job was last,
+  # and on macOS the raw system() status, 77 << 8, which exit() truncates to
+  # 0. So the status is checked against what libFuzzer says it exits with;
+  # the artifacts are the evidence (zufuzz design section 12).
+  said <- as.integer(sub(
+    "^INFO: exiting: (-?[0-9]+) .*",
+    "\\1",
+    log_line(res$stderr, "^INFO: exiting: ")
+  ))
+  expect_false(is.na(said))
+  expect_identical(res$status, bitwAnd(said, 255L))
   expect_match(
     res$stderr,
     "INFO: -fork=1: fuzzing in separate process(s)",
