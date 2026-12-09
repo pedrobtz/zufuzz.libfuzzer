@@ -2,18 +2,21 @@
 
 ## Authors
 
-- **First Last**. Author, maintainer.
+- **Pedro Baltazar**. Author, maintainer, copyright holder.
 
 ## Citation
 
-Last F (2026). *zufuzz.libfuzzer: What the Package Does (One Line, Title
-Case)*. R package version 0.0.0.9000,
-<https://pedrobtz.github.io/zufuzz.libfuzzer/>.
+Source:
+[`DESCRIPTION`](https://github.com/pedrobtz/zufuzz.libfuzzer/blob/main/DESCRIPTION)
+
+Baltazar P (2026). *zufuzz.libfuzzer: In-Process 'libFuzzer' Engine for
+'zufuzz'*. R package version 0.0.0.9000,
+<https://github.com/pedrobtz/zufuzz.libfuzzer>.
 
     @Manual{,
-      title = {zufuzz.libfuzzer: What the Package Does (One Line, Title Case)},
-      author = {First Last},
+      title = {zufuzz.libfuzzer: In-Process 'libFuzzer' Engine for 'zufuzz'},
+      author = {Pedro Baltazar},
       year = {2026},
       note = {R package version 0.0.0.9000},
-      url = {https://pedrobtz.github.io/zufuzz.libfuzzer/},
+      url = {https://github.com/pedrobtz/zufuzz.libfuzzer},
     }
