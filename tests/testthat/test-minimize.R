@@ -10,12 +10,21 @@ test_that("minimize() runs -minimize_crash under the gate and stops at the bug's
   log <- file.path(wd, "targets.log")
   finding <- file.path(wd, "crash-long")
   writeBin(charToRaw("aaaaaaaaaaaa"), finding)
+  # The children are zufuzz's, started from this process's environment:
+  # the fixture's settings, and under a sanitizer job a UBSan log_path in
+  # `wd` (harness_env()), since every crash libFuzzer reports prints its
+  # stack through the sanitizer runtime. Its reports are read back below.
   env <- harness_env(c(ZUFLF_TEST_LOG = log), wd = wd)
-  withr::local_envvar(as.list(env[c(
-    "ZUFLF_TEST_LOG",
-    "ZUFLF_TEST_LIBS",
-    "ZUFLF_TEST_PRELUDE"
-  )]))
+  keep <- intersect(
+    c(
+      "ZUFLF_TEST_LOG",
+      "ZUFLF_TEST_LIBS",
+      "ZUFLF_TEST_PRELUDE",
+      "UBSAN_OPTIONS"
+    ),
+    names(env)
+  )
+  withr::local_envvar(as.list(env[keep]))
   harness <- fixture("harness-shrink.R")
   # replay() and the minimizer's first process run in the caller's working
   # directory, where a libFuzzer harness writes its wrapper.
@@ -50,4 +59,5 @@ test_that("minimize() runs -minimize_crash under the gate and stops at the bug's
     logical(1)
   )
   expect_true(any(went_on))
+  expect_identical(campaign_result(0L, "", wd)$ubsan, character())
 })
