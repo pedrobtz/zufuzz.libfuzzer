@@ -2,6 +2,22 @@
 
 ## zufuzz.libfuzzer 0.0.0.9000
 
+- A harness that calls `fuzz(engine = "libfuzzer")` and is run as
+  `Rscript harness.R corpus/` is a libFuzzer campaign in that process
+  (Stage E1,
+  [\#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3)). The
+  bridge registers zufuzz’s counter region with libFuzzer, resets R’s
+  handlers for SIGSEGV, SIGILL, SIGBUS, SIGINT, SIGUSR1 and SIGUSR2 so
+  that libFuzzer’s own are installed, and runs each input under unwind
+  protection. An escaped R error writes zufuzz’s diagnostic and sidecar
+  and then aborts, so libFuzzer saves the input as `crash-<sha1>` and
+  exits 77; native crashes are `crash-` artifacts, hangs past `-timeout`
+  are `timeout-` artifacts (exit 70), and Ctrl-C stops the campaign
+  (exit 72). With nothing instrumented the campaign is the unguided
+  baseline and libFuzzer says so.
+- `-fork`, `-jobs` and `-minimize_crash` work: libFuzzer re-executes a
+  wrapper script, `.zufuzz/bin/<sha1>.sh`, which runs the harness with
+  `R_NO_SEGV_HANDLER=1`.
 - libFuzzer is vendored from LLVM 18.1.8 (`llvmorg-18.1.8`) into
   `src/libfuzzer/`, verbatim, as the file subset zufuzz’s design names,
   and linked into the package’s shared object, which builds with GCC and
