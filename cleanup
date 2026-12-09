@@ -1,0 +1,4 @@
+#!/bin/sh
+# Removes what configure and the build leave in src/: R's own clean step
+# knows src/*.o, not the objects under src/libfuzzer/.
+rm -f src/Makevars src/*.o src/*.so src/libfuzzer/*.o

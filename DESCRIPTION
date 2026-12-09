@@ -1,9 +1,12 @@
 Package: zufuzz.libfuzzer
 Title: In-Process 'libFuzzer' Engine for 'zufuzz'
 Version: 0.0.0.9000
-Authors@R:
+Authors@R: c(
     person("Pedro", "Baltazar", , "pedrobtz@gmail.com",
-           role = c("aut", "cre", "cph"))
+           role = c("aut", "cre", "cph")),
+    person("LLVM Project", role = "cph",
+           comment = "libFuzzer, vendored in src/libfuzzer/; see inst/COPYRIGHTS")
+  )
 Description: The in-process fuzzing engine for the 'zufuzz' package, on
     Linux and macOS. It vendors 'libFuzzer' from a pinned 'LLVM' release and
     drives it through 'LLVMFuzzerRunDriver', registering the coverage
@@ -15,10 +18,18 @@ Description: The in-process fuzzing engine for the 'zufuzz' package, on
     object to preload for sanitized targets. Distributed through r-universe,
     never 'CRAN'.
 License: MIT + file LICENSE
+Copyright: see file inst/COPYRIGHTS
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
+Depends:
+    zufuzz
 Suggests:
-    testthat (>= 3.0.0)
+    testthat (>= 3.0.0),
+    withr
+Remotes:
+    pedrobtz/zufuzz
+SystemRequirements: C++17
+OS_type: unix
 URL: https://github.com/pedrobtz/zufuzz.libfuzzer,
     https://pedrobtz.github.io/zufuzz.libfuzzer/
 BugReports: https://github.com/pedrobtz/zufuzz.libfuzzer/issues

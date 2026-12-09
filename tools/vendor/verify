@@ -1,0 +1,68 @@
+#!/bin/sh
+# Verify that src/libfuzzer/ is the pinned LLVM release's file subset, byte
+# for byte. Run from the package root; exits non-zero on any difference.
+#
+#   tools/vendor/verify            the gate (vendor.yml runs it)
+#   tools/vendor/verify --canary   corrupt a copy of one vendored file and
+#                                  require verification to FAIL, so the gate
+#                                  is not vacuous
+#
+# It downloads the release tarball named in src/libfuzzer/VERSION, checks
+# the tarball's SHA-256 against VERSION, applies the subset rule
+# (tools/vendor/subset.sh) to it, and requires: the same file names as
+# src/libfuzzer/ (less VERSION), each file identical to upstream, and each
+# checksum equal to tools/vendor/checksums.sha256.
+set -eu
+. tools/vendor/subset.sh
+
+CANARY=0
+[ "${1:-}" = "--canary" ] && CANARY=1
+
+[ -f src/libfuzzer/VERSION ] || { echo "FAIL: missing src/libfuzzer/VERSION" >&2; exit 1; }
+TAG=$(version_field Tag)
+WANT=$(version_field SHA-256)
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+ROOT=$(fetch_release "$TAG" "$WORK")
+FAIL=0
+
+got=$(sha256 "$WORK/compiler-rt.src.tar.xz")
+if [ "$got" != "$WANT" ]; then
+  echo "FAIL: $(release_url "$TAG") is $got, VERSION records $WANT" >&2
+  FAIL=1
+fi
+
+# Which file to corrupt for the canary: a copy, never the tree itself.
+LOCAL="$WORK/local"
+cp -R src/libfuzzer "$LOCAL"
+if [ "$CANARY" = 1 ]; then printf '\n' >> "$LOCAL/FuzzerDriver.cpp"; fi
+
+subset "$ROOT" > "$WORK/upstream.list"
+(cd "$LOCAL" && ls | grep -v -x VERSION | LC_ALL=C sort) > "$WORK/local.list"
+if ! cmp -s "$WORK/upstream.list" "$WORK/local.list"; then
+  echo "FAIL: src/libfuzzer/ files differ from the release's subset:" >&2
+  diff "$WORK/upstream.list" "$WORK/local.list" >&2 || true
+  FAIL=1
+fi
+
+while read -r f; do
+  [ -f "$LOCAL/$f" ] || continue
+  if ! cmp -s "$(upstream_path "$ROOT" "$f")" "$LOCAL/$f"; then
+    echo "FAIL: src/libfuzzer/$f differs from $TAG" >&2
+    FAIL=1
+  fi
+done < "$WORK/upstream.list"
+
+(cd "$LOCAL" && shasum -a 256 -c --quiet "$OLDPWD/tools/vendor/checksums.sha256") >&2 || {
+  echo "FAIL: tools/vendor/checksums.sha256 does not match src/libfuzzer/" >&2
+  FAIL=1
+}
+
+if [ "$CANARY" = 1 ]; then
+  if [ "$FAIL" = 1 ]; then echo "canary: verification failed, as it must"; exit 0; fi
+  echo "canary: a corrupted file passed verification" >&2
+  exit 1
+fi
+[ "$FAIL" = 0 ] && echo "ok: src/libfuzzer/ is $TAG's subset, $(wc -l < "$WORK/upstream.list" | tr -d ' ') files"
+exit "$FAIL"

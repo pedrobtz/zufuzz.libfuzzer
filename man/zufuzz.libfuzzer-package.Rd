@@ -25,5 +25,10 @@ Authors:
   \item Pedro Baltazar \email{pedrobtz@gmail.com} [copyright holder]
 }
 
+Other contributors:
+\itemize{
+  \item LLVM Project (libFuzzer, vendored in src/libfuzzer/; see inst/COPYRIGHTS) [copyright holder]
+}
+
 }
 \keyword{internal}

@@ -16,6 +16,8 @@ jobs:
   coverage:
     uses: pedrobtz/r-actions/.github/workflows/coverage.yml@v1
     with:
+      # gcov over bridge.cpp and the vendored tree, in the job summary.
+      native: true
       badge-branch: gh-pages
       badge-path: badges/coverage.svg
     permissions:

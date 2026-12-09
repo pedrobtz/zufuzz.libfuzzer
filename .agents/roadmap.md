@@ -35,7 +35,7 @@ These come from zufuzz's roadmap and hold for every stage:
 <!-- markdownlint-disable MD013 MD060 -->
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
-| E0 | [Foundation with vendored libFuzzer](#stage-e0--foundation-with-vendored-libfuzzer) | full | [#2](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2) | | |
+| E0 | [Foundation with vendored libFuzzer](#stage-e0--foundation-with-vendored-libfuzzer) | full | [#2](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2) | [#15](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/15) | 2026-12-09 |
 | E1 | [Bridge: driver, artifacts, signals, unwind](#stage-e1--bridge-driver-artifacts-signals-unwind) | full | [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3) | | |
 | E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | | |
 | A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | | |
@@ -118,6 +118,32 @@ the vendored libFuzzer linked into it, and the pin is the one GCC builds.
 
 **Design.** zufuzz [§13][d13] (the `zufuzz.libfuzzer` list), [§16][d16]
 items 2 and 8.
+
+**Done (2026-12-09).** Pinned `llvmorg-18.1.8`, the release zufuzz's
+`tools/fdp/` already diffs against, which has the `SIGSEGV` chaining and
+the keep-going unguided baseline design §4 relies on. GCC 13 (Ubuntu 24.04)
+and Apple clang 17 build it; §16 items 2 and 8 are answered there. Recorded
+deviations, none changing scope:
+
+- GCC reports three warnings in the vendored tree (`-Wunused-result` and
+  `-Wnonnull` under `_FORTIFY_SOURCE`, `-Waddress` under `-Wall`; clang
+  none), silenced per object in `src/Makevars.in` with the reason for each.
+  `-pedantic` itself adds nothing.
+- R 4.6 under `--as-cran` reports the compiled-code findings (`exit`,
+  `_Exit`, `stderr`) as a WARNING, not the NOTE design §13 expected, and
+  the `-Wno-*` flags above as a "compilation flags used" WARNING. Both are
+  in `allowed-warnings` in `R-CMD-check.yaml` and, since r-actions
+  v1.56.0 (pedrobtz/r-actions#158), in the `sanitizers`, `valgrind`, `lto`
+  and `cran-special` calls; every other warning fails.
+- GCC 15 with a sanitizer on refuses to compile `FuzzerTracePC.cpp`
+  (its `__sanitizer_cov_trace_switch` "ambiguates" a GCC builtin); that
+  object is built with `-fno-sanitize=all`, as compiler-rt builds its
+  runtimes unsanitized anyway.
+- gctorture runs from its own caller, `gctorture.yml`, as r-actions'
+  example ships it, not inside `native-checks.yml`.
+- `analyzers.yml` reads C only, and the bridge is C++: the row is
+  `gap #12` in `.agents/assurance.md`, with `alloc-failure` (#13) and
+  `mutation` (#14), which Stage E4 wires.
 
 ## Stage E1 — Bridge: driver, artifacts, signals, unwind
 

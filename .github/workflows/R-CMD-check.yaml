@@ -8,7 +8,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   # The full set runs weekly and on demand:
-  # `gh workflow run R-CMD-check.yml --ref main`.
+  # `gh workflow run R-CMD-check.yaml --ref main`.
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -27,6 +27,28 @@ jobs:
   R-CMD-check:
     uses: pedrobtz/r-actions/.github/workflows/r-cmd-check.yml@v1
     with:
+      # The shared legs less Windows: the package is OS_type: unix, because
+      # libFuzzer's Windows sources are MSVC-only (zufuzz design §13). No
+      # Windows R-devel row either, which pkg-implement adds to stand in for
+      # CRAN's Windows check; this package never goes to CRAN (CLAUDE.md).
+      runners: >-
+        [{"os": "macos-latest", "r": "release"},
+         {"os": "ubuntu-latest", "r": "release"},
+         {"os": "ubuntu-latest", "r": "oldrel-1"}]
+      # Two warnings are the price of never patching src/libfuzzer/ (zufuzz
+      # design §13), and are excused here; every other warning still fails.
+      # `compiled code`: libFuzzer calls exit and _Exit and writes to stderr
+      # by purpose. R 4.6 under --as-cran reports it as a WARNING, not the
+      # NOTE the design expected.
+      # `compilation flags used`: the three -Wno-* flags src/Makevars.in
+      # gives three vendored objects, silencing GCC noise in sources that
+      # cannot be edited; each is explained there.
+      allowed-warnings: |
+        compiled code
+        compilation flags used
+      # Full profile only: CRAN's NOSUGGESTS and NOLD flavours.
+      nosuggests: true
+      nold: true
       # Quick on pull requests and on pushes to main. Full on the weekly
       # schedule, on a manual dispatch, and on a pull request labelled
       # `full-ci`.

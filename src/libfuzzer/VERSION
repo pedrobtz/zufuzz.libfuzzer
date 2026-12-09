@@ -1,0 +1,5 @@
+Tag: llvmorg-18.1.8
+Commit: 3b5b5c1ec4a3095ab096dd780e84d7ab81f3d7ff
+URL: https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/compiler-rt-18.1.8.src.tar.xz
+SHA-256: e054e99a9c9240720616e927cb52363abbc8b4f1ef0286bad3df79ec8fdf892f
+Imported: 2026-12-09

@@ -64,6 +64,25 @@ that this repository's files can be checked against it:
 - **The shared object loads with `local = FALSE`**, so a target package
   loaded later can resolve the sancov callbacks from it (§10).
 
+## Decisions taken in this repository
+
+Implementation choices a stage made within the design above, to be carried
+into zufuzz's design when it next changes:
+
+- **The pin is LLVM 18.1.8** (`llvmorg-18.1.8`, commit `3b5b5c1`), decided
+  at E0 (2026-12-09): the release zufuzz's `tools/fdp/` already diffs
+  against, with `SetSigaction`'s `SIGSEGV` chaining and the unguided
+  baseline's keep-going behaviour (§4), and built clean by GCC 13 and Apple
+  clang 17 once three GCC warnings are silenced per object, outside the
+  tree (§16 items 2 and 8). `CLAUDE.md`, "Vendored native code", has the
+  record.
+- **`ZUFUZZ_CLANG` looks for `libclang_rt.fuzzer.a`,
+  `libclang_rt.fuzzer-<arch>.a` and `libclang_rt.fuzzer_osx.a`**, through
+  `--print-file-name` and then `--print-runtime-dir` (E0, 2026-12-09): the
+  names the per-target and the older runtime layouts and Darwin give it.
+  The archive's `FuzzerMain.o` is never linked, since nothing in a shared
+  object references `main`.
+
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying
 [s1]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#second--third-revision-the-packaging

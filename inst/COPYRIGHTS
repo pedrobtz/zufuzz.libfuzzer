@@ -1,0 +1,18 @@
+zufuzz.libfuzzer
+================
+
+The package's own code (R/, src/bridge.cpp, src/Makevars.in, configure,
+tests/, tools/) is copyright Pedro Baltazar and licensed under the MIT
+licence (LICENSE).
+
+src/libfuzzer/
+--------------
+
+libFuzzer, from the LLVM Project's compiler-rt, release llvmorg-18.1.8
+(src/libfuzzer/VERSION has the commit, the release URL and its checksum).
+Copyright the LLVM Project contributors. Vendored verbatim, as a file
+subset, with no local patches.
+
+  License: Apache License v2.0 with LLVM Exceptions
+           (SPDX: Apache-2.0 WITH LLVM-exception)
+  Text:    src/libfuzzer/LICENSE.TXT, compiler-rt's own LICENSE.TXT
