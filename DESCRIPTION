@@ -30,7 +30,7 @@ Suggests:
     testthat (>= 3.0.0),
     withr
 Remotes:
-    pedrobtz/zufuzz@companion-e2-minimize-coverage
+    pedrobtz/zufuzz
 SystemRequirements: C++17
 OS_type: unix
 URL: https://github.com/pedrobtz/zufuzz.libfuzzer,
