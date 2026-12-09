@@ -1,0 +1,6 @@
+The package's own code is under the MIT licence (LICENSE, LICENSE.md).
+
+src/libfuzzer/ is libFuzzer from the LLVM Project (compiler-rt,
+llvmorg-18.1.8), under the Apache License v2.0 with LLVM Exceptions
+(Apache-2.0 WITH LLVM-exception). Its licence text is
+src/libfuzzer/LICENSE.TXT; inst/COPYRIGHTS lists the copyright holders.

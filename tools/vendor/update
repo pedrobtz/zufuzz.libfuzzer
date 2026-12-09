@@ -1,0 +1,39 @@
+#!/bin/sh
+# Re-vendor libFuzzer from an LLVM release, mechanically. Run from the
+# package root:
+#
+#   tools/vendor/update llvmorg-18.1.8 <commit-sha>
+#
+# It replaces src/libfuzzer/ with the release's file subset (subset.sh),
+# writes src/libfuzzer/VERSION and tools/vendor/checksums.sha256, and runs
+# tools/vendor/verify. The commit is the one the tag points at
+# (gh api repos/llvm/llvm-project/git/refs/tags/<tag>, dereferenced); it is
+# recorded, not downloaded. Nothing in src/libfuzzer/ is ever edited by hand.
+set -eu
+[ $# -eq 2 ] || { echo "usage: tools/vendor/update <llvmorg-tag> <commit>" >&2; exit 2; }
+TAG=$1
+COMMIT=$2
+. tools/vendor/subset.sh
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+ROOT=$(fetch_release "$TAG" "$WORK")
+
+rm -rf src/libfuzzer
+mkdir -p src/libfuzzer
+for f in $(subset "$ROOT"); do
+  cp "$(upstream_path "$ROOT" "$f")" "src/libfuzzer/$f"
+done
+
+cat > src/libfuzzer/VERSION <<VERSION_EOF
+Tag: $TAG
+Commit: $COMMIT
+URL: $(release_url "$TAG")
+SHA-256: $(sha256 "$WORK/compiler-rt.src.tar.xz")
+Imported: $(date -u +%Y-%m-%d)
+VERSION_EOF
+
+(cd src/libfuzzer && for f in $(subset "$ROOT"); do shasum -a 256 "$f"; done) \
+  > tools/vendor/checksums.sha256
+
+exec tools/vendor/verify
