@@ -241,6 +241,32 @@ void zflf_report_signals(void) {
 // registered with libFuzzer as one module. Nothing is registered when no
 // site is instrumented: libFuzzer then runs as the unguided baseline and
 // says so (design §4, "Unguided baseline").
+typedef void (*counters_init_fn)(uint8_t *, uint8_t *);
+typedef void (*pcs_init_fn)(const uintptr_t *, const uintptr_t *);
+
+// `name` as this shared object defines it, or `fallback`. A sanitizer
+// runtime defines the sancov registration calls too, as weak no-ops
+// (sanitizer_coverage_libcdep_new.cpp), and it is loaded before this
+// package: linked into R's executable under clang's ASan, libasan under
+// GCC's. ELF resolves a call to a default-visibility symbol through the
+// global scope, so the plain call registered the counters with the
+// sanitizer, which drops them, and libFuzzer saw no module (PR #16's ASan
+// leg). dlsym() on this object's own handle searches the object first.
+void *zflf_own_symbol(const char *name, void *fallback) {
+    Dl_info info;
+    if (dladdr(reinterpret_cast<void *>(&zflf_own_symbol), &info) == 0 ||
+        info.dli_fname == nullptr) {
+        return fallback;
+    }
+    void *self = dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+    if (self == nullptr) {
+        return fallback;
+    }
+    void *sym = dlsym(self, name);
+    dlclose(self);
+    return sym != nullptr ? sym : fallback;
+}
+
 size_t zflf_register_region(void) {
     typedef void (*accessor_fn)(uint8_t **, uint8_t **);
     accessor_fn accessor =
@@ -265,8 +291,13 @@ size_t zflf_register_region(void) {
     for (size_t i = 0; i < n; i++) {
         pcs[2 * i] = (uintptr_t) (start + i);
     }
-    __sanitizer_cov_8bit_counters_init(start, end);
-    __sanitizer_cov_pcs_init(pcs, pcs + 2 * n);
+    counters_init_fn counters_init = (counters_init_fn) zflf_own_symbol(
+        "__sanitizer_cov_8bit_counters_init",
+        (void *) &__sanitizer_cov_8bit_counters_init);
+    pcs_init_fn pcs_init = (pcs_init_fn) zflf_own_symbol(
+        "__sanitizer_cov_pcs_init", (void *) &__sanitizer_cov_pcs_init);
+    counters_init(start, end);
+    pcs_init(pcs, pcs + 2 * n);
     return n;
 }
 

@@ -117,6 +117,42 @@ native_fixture_lib <- local({
   }
 })
 
+# The signals among the six the bridge resets that a fresh R has a handler
+# for, with or without R_NO_SEGV_HANDLER at startup, as one string in the
+# bridge's order ("none" when there are none): R's own, and any a sanitizer
+# runtime installed (ASan and UBSan take SIGSEGV and SIGBUS). Read with
+# sigaction() by the native fixture in a child of its own, apart from the
+# bridge, so it is the oracle for the bridge's "had a handler" report.
+startup_handlers <- local({
+  cache <- list()
+  function(no_segv) {
+    key <- if (no_segv) "without" else "with"
+    if (!is.null(cache[[key]])) {
+      return(cache[[key]])
+    }
+    env <- harness_env()
+    if (no_segv) {
+      env[["R_NO_SEGV_HANDLER"]] <- "1"
+    }
+    code <- sprintf(
+      "dyn.load(%s); cat(.Call('zflf_fx_handlers'), sep = ' ')",
+      deparse(native_fixture_lib())
+    )
+    res <- processx::run(
+      file.path(R.home("bin"), "Rscript"),
+      c("--vanilla", "-e", code),
+      env = env,
+      timeout = 120
+    )
+    out <- trimws(res$stdout)
+    if (!nzchar(out)) {
+      out <- "none"
+    }
+    cache[[key]] <<- out
+    out
+  }
+})
+
 # The environment of a child: this one's, less anything that would change
 # what the campaign does, plus the test settings the fixtures read.
 harness_env <- function(env = character(), torture = FALSE) {

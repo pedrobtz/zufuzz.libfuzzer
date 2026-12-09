@@ -84,15 +84,22 @@ test_that("-jobs=2 runs each job through the wrapper", {
     )
     expect_match(log, "Done 10 runs", fixed = TRUE)
     # The wrapper set R_NO_SEGV_HANDLER, so the job's R installed no
-    # SIGSEGV handler for the bridge to replace; the parent's, started
-    # without it, did.
-    expect_match(log, "had a handler: SIGINT SIGUSR1 SIGUSR2\n", fixed = TRUE)
+    # SIGSEGV, SIGILL or SIGBUS handler for the bridge to replace; the
+    # parent's, started without it, did. A sanitizer runtime's SIGSEGV and
+    # SIGBUS handlers are in both; only R takes SIGILL.
+    expect_match(
+      log,
+      sprintf("had a handler: %s\n", startup_handlers(TRUE)),
+      fixed = TRUE
+    )
   }
   expect_match(
     res$stderr,
-    "had a handler: SIGSEGV SIGILL SIGBUS SIGINT SIGUSR1 SIGUSR2\n",
+    sprintf("had a handler: %s\n", startup_handlers(FALSE)),
     fixed = TRUE
   )
+  expect_no_match(startup_handlers(TRUE), "SIGILL", fixed = TRUE)
+  expect_match(startup_handlers(FALSE), "SIGILL", fixed = TRUE)
 })
 
 test_that("-minimize_crash re-executes through the wrapper down to the minimal input", {

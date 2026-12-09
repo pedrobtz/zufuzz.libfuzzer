@@ -44,8 +44,11 @@ for (signal in c("null", "ill", "bus")) {
         )
         # R installs its SIGSEGV, SIGILL and SIGBUS handler unless
         # R_NO_SEGV_HANDLER is set at startup, and its SIGINT, SIGUSR1 and
-        # SIGUSR2 handlers always; the bridge reports each it replaced.
-        replaced <- if (no_segv) "SIGINT SIGUSR1 SIGUSR2" else all_six
+        # SIGUSR2 handlers always; a sanitizer runtime adds SIGSEGV and
+        # SIGBUS. The bridge reports each it replaced, which is what a
+        # fresh R has. Only R takes SIGILL, so it tells the two apart.
+        replaced <- startup_handlers(no_segv)
+        expect_identical(grepl("SIGILL", replaced, fixed = TRUE), !no_segv)
         expect_match(
           res$stderr,
           sprintf(

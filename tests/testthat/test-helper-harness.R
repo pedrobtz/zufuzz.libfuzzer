@@ -48,3 +48,19 @@ test_that("log_line() and campaign_result() read what a campaign left", {
   expect_identical(log_line(res$stderr, "^INFO: x"), "INFO: x 1")
   expect_identical(log_line(res$stderr, "^nothing"), NA_character_)
 })
+
+test_that("startup_handlers() sees R's own handlers, and R_NO_SEGV_HANDLER", {
+  skip_on_os("windows")
+  # R always takes SIGINT, SIGUSR1 and SIGUSR2, and SIGSEGV, SIGILL and
+  # SIGBUS unless R_NO_SEGV_HANDLER is set (R-admin, "Startup"). A
+  # sanitizer runtime may add SIGSEGV and SIGBUS to the second.
+  with <- strsplit(startup_handlers(FALSE), " ", fixed = TRUE)[[1L]]
+  without <- strsplit(startup_handlers(TRUE), " ", fixed = TRUE)[[1L]]
+  expect_identical(
+    with,
+    c("SIGSEGV", "SIGILL", "SIGBUS", "SIGINT", "SIGUSR1", "SIGUSR2")
+  )
+  expect_true(all(c("SIGINT", "SIGUSR1", "SIGUSR2") %in% without))
+  expect_false("SIGILL" %in% without)
+  expect_true(all(without %in% with))
+})
