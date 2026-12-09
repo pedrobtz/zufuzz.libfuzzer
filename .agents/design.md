@@ -132,6 +132,20 @@ into zufuzz's design when it next changes:
   is read from its artifacts, as zufuzz's launcher reads every engine's
   (§12); `test-reexec.R` checks the status against libFuzzer's own
   "INFO: exiting:" line.
+- **Counters are registered with the package's own sancov calls**
+  (E1, 2026-12-09): under ASan, R's executable (clang) or `libasan` (GCC)
+  defines `__sanitizer_cov_8bit_counters_init` and
+  `__sanitizer_cov_pcs_init` as weak no-ops, which a plain call from the
+  bridge binds to, so libFuzzer saw no module. The bridge looks both up
+  with `dlsym()` on its own shared object, which finds the vendored (or
+  linked external) libFuzzer's definitions first. Seen on PR #16's ASan
+  legs.
+- **The vendored libFuzzer's own UB is suppressed, not patched** (E1,
+  2026-12-09): three null-pointer sites with a length of zero
+  (`FuzzerDictionary.h`, `FuzzerIO.cpp`, `FuzzerTracePC.h`) are listed in
+  `tools/ubsan.supp` for the sanitizer jobs; `src/libfuzzer/` stays
+  byte-for-byte upstream, which compiler-rt itself never builds with a
+  sanitizer.
 
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying

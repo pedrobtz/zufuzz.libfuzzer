@@ -29,6 +29,8 @@ jobs:
     with:
       asan: true
       profile: auto
+      # The vendored libFuzzer's own null-pointer UB, which E1 reaches.
+      ubsan-suppressions: tools/ubsan.supp
       # The two WARNINGs R-CMD-check.yaml excuses, and no other: libFuzzer's
       # exit, _Exit and stderr, and the per-object -Wno-* flags (CLAUDE.md).
       allowed-warnings: |

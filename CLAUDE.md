@@ -194,6 +194,19 @@ Established by E1:
   ends in R's "caught segfault" with no artifact and Ctrl-C only sets R's
   interrupt flag. `test-signals.R` runs each crash with and without
   `R_NO_SEGV_HANDLER`; removing the reset turns the "with" half red.
+- **The sancov registration calls go to this object's own definitions.**
+  A sanitizer runtime loaded before the package (clang's ASan in R's
+  executable, GCC's `libasan`) defines `__sanitizer_cov_8bit_counters_init`
+  and `__sanitizer_cov_pcs_init` as weak no-ops, and ELF resolves a plain
+  call to them, so the counters went to the sanitizer and libFuzzer saw no
+  module. `zflf_own_symbol()` looks them up with `dlsym()` on the
+  package's own handle; `test-bridge.R`'s module test was red on the ASan
+  legs without it.
+- **"Had a handler" is what a fresh R has, sanitizers included.** ASan
+  and UBSan install SIGSEGV and SIGBUS handlers at startup, so the tests
+  compare the bridge's report with `startup_handlers()`, read by
+  `sigaction()` in a child, not with a fixed list; only R takes SIGILL,
+  which is how they tell `R_NO_SEGV_HANDLER` was set.
 - **The driver runs once per process** (`zflf_started`): libFuzzer's state
   is global, and only `-help=1` returns.
 - **The wrapper is argv[0], by absolute path, and sets
@@ -249,7 +262,9 @@ The shared workflows this package calls:
   `runners`, `nosuggests` and `nold` in the full profile, and
   `allowed-warnings` for `compiled code` and `compilation flags used` (see
   below).
-- `native-checks.yml`: `sanitizers.yml` (with `asan`), `valgrind.yml`
+- `native-checks.yml`: `sanitizers.yml` (with `asan`, and
+  `tools/ubsan.supp` for three null-pointer sites in the vendored
+  libFuzzer), `valgrind.yml`
   (with `tools/valgrind.supp`: cli's ticker thread and ps's process scan
   under `processx::run(cleanup_tree = TRUE)`, nothing of this package's),
   `lto.yml`, `rchk.yml` (zufuzz through `github-packages`, the vendored
