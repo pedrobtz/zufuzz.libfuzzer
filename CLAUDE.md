@@ -249,7 +249,9 @@ The shared workflows this package calls:
   `runners`, `nosuggests` and `nold` in the full profile, and
   `allowed-warnings` for `compiled code` and `compilation flags used` (see
   below).
-- `native-checks.yml`: `sanitizers.yml` (with `asan`), `valgrind.yml`,
+- `native-checks.yml`: `sanitizers.yml` (with `asan`), `valgrind.yml`
+  (with `tools/valgrind.supp`: cli's ticker thread and ps's process scan
+  under `processx::run(cleanup_tree = TRUE)`, nothing of this package's),
   `lto.yml`, `rchk.yml` (zufuzz through `github-packages`, the vendored
   objects excluded), `analyzers.yml` (C only, so it analyses nothing yet:
   #12), `cran-special.yml` and `vendor.yml` over `tools/vendor/verify`.

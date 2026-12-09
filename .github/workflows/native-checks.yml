@@ -39,6 +39,8 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/valgrind.yml@v1
     with:
       profile: auto
+      # cli's ticker thread and ps's process scan, neither this package's.
+      suppressions: tools/valgrind.supp
       # The two WARNINGs R-CMD-check.yaml excuses, and no other: libFuzzer's
       # exit, _Exit and stderr, and the per-object -Wno-* flags (CLAUDE.md).
       allowed-warnings: |
