@@ -24,6 +24,8 @@ Roxygen: list(markdown = TRUE)
 Depends:
     zufuzz
 Suggests:
+    digest,
+    processx,
     testthat (>= 3.0.0),
     withr
 Remotes:
