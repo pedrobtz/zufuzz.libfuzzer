@@ -10,6 +10,7 @@ test_that("campaign tests run, rather than skip, on CI", {
 })
 
 test_that("an installed copy is current only with the namespace's own functions", {
+  withr::local_envvar(R_COVR = NA)
   ns <- asNamespace("zufuzz.libfuzzer")
   fns <- Filter(
     function(nm) is.function(get(nm, envir = ns)),
@@ -58,6 +59,12 @@ test_that("an installed copy is current only with the namespace's own functions"
     installed_companion_lib(withr::local_tempdir()),
     NA_character_
   )
+
+  # Under covr the bodies are covr's, so only names count.
+  withr::local_envvar(R_COVR = "true")
+  covered <- library_of(edited)
+  expect_identical(installed_companion_lib(covered), covered)
+  expect_identical(installed_companion_lib(library_of(missing)), NA_character_)
 })
 
 test_that("log_line() and campaign_result() read what a campaign left", {

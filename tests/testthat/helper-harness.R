@@ -40,9 +40,14 @@ installed_companion_lib <- function(
   libs = .libPaths(),
   ns = asNamespace("zufuzz.libfuzzer")
 ) {
+  # Under covr (R_COVR=true) the namespace's bodies carry covr's counters
+  # and the installed ones do not; that copy is covr's own install of the
+  # source under test, so names are compared there.
+  covr <- identical(Sys.getenv("R_COVR"), "true")
   same <- function(a, b) {
-    identical(deparse(formals(a)), deparse(formals(b))) &&
-      identical(deparse(body(a)), deparse(body(b)))
+    covr ||
+      (identical(deparse(formals(a)), deparse(formals(b))) &&
+        identical(deparse(body(a)), deparse(body(b))))
   }
   for (lib in libs) {
     filebase <- file.path(lib, "zufuzz.libfuzzer", "R", "zufuzz.libfuzzer")
