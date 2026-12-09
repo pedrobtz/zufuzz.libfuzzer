@@ -9,6 +9,16 @@ on:
     # "17 3 * * 1") once it is released and changes slow down.
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      step:
+        description: >
+          gctorture2() step for this run: 100 by default, as the schedule
+          runs it; 20 is R's own, most sensitive setting, which a stage that
+          changes PROTECTs, unwind protection or longjmps asks for before it
+          merges (roadmap Stage E1).
+        required: false
+        default: 100
+        type: number
 
 name: gctorture
 
@@ -23,9 +33,9 @@ permissions:
 # past it the check fails. The schedule and a manual dispatch run step 100,
 # the sensitive setting, which still takes the longest of any check: dispatch
 # it on a branch with `gh workflow run gctorture.yml --ref <branch>` before a
-# release, or before merging a change to PROTECTs or finalizers. Pass
-# `step: 20`, R's own recommendation, for a one-off run at the most sensitive
-# setting.
+# release, or before merging a change to PROTECTs or finalizers. Add
+# `-f step=20`, R's own recommendation, for a one-off run at the most
+# sensitive setting.
 jobs:
   gctorture:
     uses: pedrobtz/r-actions/.github/workflows/gctorture.yml@v1
@@ -34,6 +44,16 @@ jobs:
       # Inverted, because `cond && 0 || 10` is always 10: an expression
       # treats 0 as false.
       test-timeout-minutes: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && 10 || 0 }}
+      # A dispatch may ask for another step; the schedule and pull requests
+      # take the shared default (100) and quick-step.
+      step: ${{ inputs.step || 100 }}
+      # testthat::test_local() tests the source tree without installing it,
+      # and the campaign tests start children that load the package from a
+      # library: without an installed copy they would all skip. The test
+      # helper installs one into a temporary library (helper-harness.R).
+      env: |
+        ZUFLF_TEST_INSTALL=true
+        MAKEFLAGS=-j4
       timeout-minutes: 240
 
   # A scheduled failure otherwise notifies only whoever last edited the cron
