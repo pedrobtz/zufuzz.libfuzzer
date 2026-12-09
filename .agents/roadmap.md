@@ -132,7 +132,9 @@ deviations, none changing scope:
 - R 4.6 under `--as-cran` reports the compiled-code findings (`exit`,
   `_Exit`, `stderr`) as a WARNING, not the NOTE design §13 expected, and
   the `-Wno-*` flags above as a "compilation flags used" WARNING. Both are
-  in `R-CMD-check.yaml`'s `allowed-warnings`; every other warning fails.
+  in `allowed-warnings` in `R-CMD-check.yaml` and, since r-actions
+  v1.56.0 (pedrobtz/r-actions#158), in the `sanitizers`, `valgrind`, `lto`
+  and `cran-special` calls; every other warning fails.
 - GCC 15 with a sanitizer on refuses to compile `FuzzerTracePC.cpp`
   (its `__sanitizer_cov_trace_switch` "ambiguates" a GCC builtin); that
   object is built with `-fno-sanitize=all`, as compiler-rt builds its

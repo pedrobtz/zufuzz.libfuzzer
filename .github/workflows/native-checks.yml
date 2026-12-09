@@ -29,14 +29,30 @@ jobs:
     with:
       asan: true
       profile: auto
+      # The two WARNINGs R-CMD-check.yaml excuses, and no other: libFuzzer's
+      # exit, _Exit and stderr, and the per-object -Wno-* flags (CLAUDE.md).
+      allowed-warnings: |
+        compiled code
+        compilation flags used
 
   valgrind:
     uses: pedrobtz/r-actions/.github/workflows/valgrind.yml@v1
     with:
       profile: auto
+      # The two WARNINGs R-CMD-check.yaml excuses, and no other: libFuzzer's
+      # exit, _Exit and stderr, and the per-object -Wno-* flags (CLAUDE.md).
+      allowed-warnings: |
+        compiled code
+        compilation flags used
 
   lto:
     uses: pedrobtz/r-actions/.github/workflows/lto.yml@v1
+    with:
+      # The two WARNINGs R-CMD-check.yaml excuses, and no other: libFuzzer's
+      # exit, _Exit and stderr, and the per-object -Wno-* flags (CLAUDE.md).
+      allowed-warnings: |
+        compiled code
+        compilation flags used
 
   rchk:
     uses: pedrobtz/r-actions/.github/workflows/rchk.yml@v1
@@ -62,12 +78,17 @@ jobs:
   analyzers:
     uses: pedrobtz/r-actions/.github/workflows/analyzers.yml@v1
 
-  # Its compiled-code NOTEs about abort, exit and stderr are expected: that
-  # is the package's purpose (zufuzz design §13, CLAUDE.md).
+  # Its compiled-code findings about abort, exit and stderr are expected:
+  # that is the package's purpose (zufuzz design §13, CLAUDE.md).
   cran-special:
     uses: pedrobtz/r-actions/.github/workflows/cran-special.yml@v1
     with:
       profile: auto
+      # The two WARNINGs R-CMD-check.yaml excuses, and no other: libFuzzer's
+      # exit, _Exit and stderr, and the per-object -Wno-* flags (CLAUDE.md).
+      allowed-warnings: |
+        compiled code
+        compilation flags used
 
   # src/libfuzzer/ is the pinned LLVM release's file subset:
   # tools/vendor/verify re-downloads the release and compares, and a pull

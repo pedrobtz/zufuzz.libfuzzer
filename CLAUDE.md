@@ -202,8 +202,10 @@ submitted to CRAN and does not build on Windows:
   that is the package's purpose (design §13). R 4.6 under `--as-cran`
   reports it as a WARNING, not the NOTE the design expected (2026-12-09),
   so `R-CMD-check.yaml` lists `compiled code` in `allowed-warnings`, with
-  `compilation flags used` for the per-object `-Wno-*` flags above. Every
-  other warning still fails.
+  `compilation flags used` for the per-object `-Wno-*` flags above, and so
+  do the `sanitizers`, `valgrind`, `lto` and `cran-special` calls in
+  `native-checks.yml` (the input since r-actions v1.56.0). Every other
+  warning still fails.
 
 ## Vendored native code
 
