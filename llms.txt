@@ -8,7 +8,8 @@ libFuzzer and drives it, so a harness run as
 distributed through r-universe and is never submitted to CRAN, because
 its compiled code calls `abort()` and writes to stderr by design.
 
-It is under construction: nothing works yet. The plan is in [its
+It is under construction: it builds and links libFuzzer (LLVM 18.1.8,
+vendored), and nothing runs a campaign yet. The plan is in [its
 roadmap](https://github.com/pedrobtz/zufuzz.libfuzzer/blob/main/.agents/roadmap.md).
 
 ## Installation
@@ -21,6 +22,11 @@ You can install the development version of zufuzz.libfuzzer from
 # install.packages("pak")
 pak::pak("pedrobtz/zufuzz.libfuzzer")
 ```
+
+It needs zufuzz, a C++17 compiler and Linux or macOS; no LLVM is needed.
+To link another libFuzzer instead of the vendored one, set
+`ZUFUZZ_CLANG=clang` (clang’s own `libclang_rt.fuzzer` archive) or
+`ZUFUZZ_LIBFUZZER_LIB=/path/to/libFuzzer.a` when installing.
 
 # 
 

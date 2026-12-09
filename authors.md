@@ -4,6 +4,9 @@
 
 - **Pedro Baltazar**. Author, maintainer, copyright holder.
 
+- **LLVM Project**. Copyright holder.  
+  libFuzzer, vendored in src/libfuzzer/; see inst/COPYRIGHTS
+
 ## Citation
 
 Source:

@@ -28,3 +28,8 @@ Useful links:
 Authors:
 
 - Pedro Baltazar <pedrobtz@gmail.com> \[copyright holder\]
+
+Other contributors:
+
+- LLVM Project (libFuzzer, vendored in src/libfuzzer/; see
+  inst/COPYRIGHTS) \[copyright holder\]

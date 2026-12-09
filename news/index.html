@@ -33,8 +33,11 @@
     </div>
 
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="development version" id="zufuzzlibfuzzer-development-version">zufuzz.libfuzzer (development version)<a class="anchor" aria-label="anchor" href="#zufuzzlibfuzzer-development-version"></a></h2>
-<ul><li>Package identity, design pointer and roadmap to 0.1.0. No functionality yet.</li>
+<h2 class="pkg-version" data-toc-text="0.0.0.9000" id="zufuzzlibfuzzer-0009000">zufuzz.libfuzzer 0.0.0.9000<a class="anchor" aria-label="anchor" href="#zufuzzlibfuzzer-0009000"></a></h2>
+<ul><li>libFuzzer is vendored from LLVM 18.1.8 (<code>llvmorg-18.1.8</code>) into <code>src/libfuzzer/</code>, verbatim, as the file subset zufuzz’s design names, and linked into the package’s shared object, which builds with GCC and clang as C++17. <code>tools/vendor/verify</code> re-downloads the release and compares (Stage E0, <a href="https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2" class="external-link">#2</a>).</li>
+<li>
+<code>ZUFUZZ_LIBFUZZER_LIB=&lt;archive&gt;</code> or <code>ZUFUZZ_CLANG=&lt;clang&gt;</code> at install time link an external libFuzzer archive instead of the vendored one.</li>
+<li>The package depends on zufuzz, and loads its shared object with <code>local = FALSE</code>, so a target package loaded later resolves libFuzzer’s sancov callbacks from it. It is <code>OS_type: unix</code>: Linux and macOS only.</li>
 </ul></div>
   </main></div>
 
