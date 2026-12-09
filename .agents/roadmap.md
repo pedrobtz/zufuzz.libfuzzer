@@ -1,4 +1,502 @@
-# zufuzz.libfuzzer roadmap
+# zufuzz.libfuzzer: roadmap
 
-The stages to v0.1.0, each with its exit criteria. Each stage is tracked
-as a sub-issue of the repository's v0.1.0 issue.
+Status: draft 2026-12-09. Implements [design.md](design.md), which points
+into zufuzz's design. The stages are zufuzz's companion track (E0, E1, E2,
+Gate A, E3), moved here from
+[zufuzz's roadmap][zrm] on 2026-12-09 and kept under their E numbers so that
+zufuzz's references to them stay valid, followed by the portfolio's closing
+stages adapted to a package that is never submitted to CRAN.
+Target: v0.1.0 on r-universe, the release zufuzz's
+[Stage 20][z20] tags. There is no CRAN-submission issue: this package is
+never submitted to CRAN (design §13).
+Tracking: [v0.1.0 (#1)](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1),
+with one sub-issue per stage and one for Gate A.
+
+zufuzz itself does not wait for this package; its Gate B (engine half),
+Stages 9, 10, 12 and 17 do. A failed gate means revising scope or
+architecture, not building on top.
+
+## Working rules
+
+These come from zufuzz's roadmap and hold for every stage:
+
+- `src/libfuzzer/` is vendored verbatim from a pinned LLVM release recorded
+  in `src/libfuzzer/VERSION`; never patch it, work around in the bridge. The
+  bridge uses libFuzzer's documented interface only.
+- Anything that can kill the process (crash fixtures, hangs, `abort()`)
+  runs only in subprocess tests, through zufuzz's `fuzz_file()` or
+  `processx`, never in the testthat process.
+- Feedback and engine tests use a fixed `-seed` and `-runs`, and fixtures
+  built to be solved well inside that budget; no test depends on the fuzzer
+  finding an input by luck.
+
+## Stages
+
+<!-- markdownlint-disable MD013 MD060 -->
+| Stage | Title | CI | Issue | Pull request | Done |
+| --- | --- | --- | --- | --- | --- |
+| E0 | [Foundation with vendored libFuzzer](#stage-e0--foundation-with-vendored-libfuzzer) | full | [#2](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2) | | |
+| E1 | [Bridge: driver, artifacts, signals, unwind](#stage-e1--bridge-driver-artifacts-signals-unwind) | full | [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3) | | |
+| E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | | |
+| A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | | |
+| E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | | |
+| E4 | [Assurance](#stage-e4--assurance) | quick | [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7) | | |
+| E5 | [Full CI](#stage-e5--full-ci) | full | [#8](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/8) | | |
+| E6 | [v0.1.0 readiness](#stage-e6--v010-readiness) | full | [#9](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/9) | | |
+| E7 | [Review](#stage-e7--review) | full | [#10](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/10) | | |
+<!-- markdownlint-enable MD013 MD060 -->
+
+Package identity (Title, Description, `Authors@R`, this roadmap, the design
+pointer, `CLAUDE.md`) was done before E0, in the pull request that added
+this file. The identity items that need code or a workflow to exist
+(`.agents/assurance.md`, the native checks) are E0's.
+
+## Stage E0 — Foundation with vendored libFuzzer
+
+**Issue.** [#2](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** zufuzz Stage 1 (the region accessor), done.
+
+**CI.** `full — first compiled code and a vendored library: sanitizers,
+valgrind and rchk must see the vendored tree and the build before anything
+is built on it.`
+
+**Goal.** The package installs on Ubuntu (GCC) and macOS (Apple clang) with
+the vendored libFuzzer linked into it, and the pin is the one GCC builds.
+
+**Work.**
+
+- `DESCRIPTION`: `Depends: zufuzz` (with `Remotes: pedrobtz/zufuzz` while
+  zufuzz is not on CRAN), `Authors@R` adding the LLVM Project as `cph`,
+  `SystemRequirements: C++17`, `OS_type: unix`.
+- Vendor the libFuzzer file subset from a pinned LLVM release into
+  `src/libfuzzer/` (omit Windows, Fuchsia, `FuzzerMain.cpp`,
+  `FuzzerInterceptors.cpp`; keep `FuzzerBuiltinsMsvc.h`); `VERSION`,
+  `LICENSE.note`, `inst/COPYRIGHTS`; a mechanical update procedure and a
+  verify script that re-downloads the release and compares.
+- `Makevars` with `CXX_STD = CXX17`, plus the `ZUFUZZ_LIBFUZZER_LIB` /
+  `ZUFUZZ_CLANG` override; `Makevars.win` refuses with a message. The DLL
+  loads with `local = FALSE` (design §10).
+- Replace the scaffold's `src/zufuzz_libfuzzer.c` and placeholder test.
+- **First CI job: system GCC on Ubuntu** compiles the vendored tree with R's
+  default flags and asserts `LLVMFuzzerRunDriver` and
+  `__sanitizer_cov_8bit_counters_init` are defined and `main` is absent.
+  This gates the pin. Apple clang is already measured clean.
+- The R-CMD-check caller's `runners` drop the Windows rows (`OS_type: unix`).
+- The rest of the package's identity, now that there is code: the
+  `native-checks.yml` caller (sanitizers, valgrind, rchk, gctorture,
+  analyzers), the `vendor.yml` caller over the verify script,
+  `.agents/assurance.md` from `templates/assurance.md` with its kinds, and
+  the `assurance.yml` caller with `ungated-jobs: fail`.
+
+**Tests.**
+
+- Vendored tree equals the pinned release: the upstream tarball's files and
+  checksums, through the verify script, in `vendor.yml`.
+- Linked interface: `nm` on the built shared object (defined
+  `LLVMFuzzerRunDriver` and `__sanitizer_cov_8bit_counters_init`, no
+  `main`), in `tests/testthat/test-build.R` and the GCC CI job.
+- An internal `.Call` reaches `LLVMFuzzerRunDriver` and zufuzz's region
+  accessor through `R_GetCCallable()`, in `tests/testthat/test-build.R`.
+- The override: a build with `ZUFUZZ_CLANG` set links clang's
+  `libclang_rt.fuzzer` archive instead of the vendored objects, shown by
+  `nm`; a CI step on Ubuntu with clang installed.
+- Each platform side: the Ubuntu (GCC) and macOS (Apple clang) legs of
+  R-CMD-check. `Makevars.win` has no leg (`OS_type: unix` stops the install
+  first); checked by reading.
+
+**Exit criteria.**
+
+- The package installs and `R CMD check` passes on the full profile's
+  Ubuntu and macOS legs, sanitizers and valgrind green.
+- Every **Tests.** line above exists, uses the named oracle and was seen to
+  fail.
+- `-pedantic` noise, if any, is silenced locally rather than by patching
+  sources.
+
+**Design.** zufuzz [§13][d13] (the `zufuzz.libfuzzer` list), [§16][d16]
+items 2 and 8.
+
+## Stage E1 — Bridge: driver, artifacts, signals, unwind
+
+**Issue.** [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** E0; zufuzz Stage 4 (shared diagnostic and sidecar code) and
+Stage 6 (fixtures), both done.
+
+**CI.** `full — signal handlers, R_UnwindProtect and longjmps across
+libFuzzer's C++ frames: valgrind, ASan and a dispatched step-20 gctorture
+run must see them before E2 builds on the callback.`
+
+**Goal.** A harness run as `Rscript harness.R corpus/` under the companion
+is a libFuzzer campaign whose findings land as libFuzzer artifacts.
+
+**Work.**
+
+- The in-process `fuzz()` method: argv, the re-exec wrapper script (sets
+  `R_NO_SEGV_HANDLER=1`), region registration through the accessor,
+  `LLVMFuzzerRunDriver`.
+- The callback: `RAWSXP` copy, `R_UnwindProtect` / `R_tryCatch`, return 0.
+- Escaped error: the shared diagnostic and sidecar code from zufuzz Stage 4,
+  then `abort()`.
+- Reset `SIGSEGV`, `SIGILL`, `SIGBUS`, `SIGINT`, `SIGUSR1`, `SIGUSR2` to
+  `SIG_DFL` before the driver, recording what was replaced.
+- Fixtures: zufuzz Stage 6's (always-passes, errors on prefix `"zf"`, C NULL
+  dereference, R `repeat {}`, C busy loop), plus a harness that calls
+  `quit()`, and `SIGILL` / `SIGBUS` fixtures (`__builtin_trap()`, misaligned
+  access).
+
+**Tests.** All in subprocesses.
+
+- Escaped R error: `crash-<sha1>` whose bytes equal the input, the
+  diagnostic, exit 77; oracle the fixture's known input and SHA-1 (zufuzz's
+  `digest`), in `tests/testthat/test-bridge.R`.
+- Native crashes: the NULL-dereference, `SIGILL` and `SIGBUS` fixtures each
+  produce `crash-<sha1>`, with and without the wrapper's
+  `R_NO_SEGV_HANDLER`; oracle the artifact on disk and the exit status, in
+  `tests/testthat/test-signals.R`.
+- Hangs: both hang fixtures produce `timeout-<sha1>` under `-timeout=2`, in
+  `tests/testthat/test-signals.R`.
+- `SIGINT` stops the child cleanly, in `tests/testthat/test-signals.R`.
+- Unguided baseline: `-runs=100` with nothing instrumented exits 0 with the
+  "no interesting inputs" warning visible, in
+  `tests/testthat/test-bridge.R`.
+- Re-exec: `-fork=1 -ignore_crashes=1 -runs=2000` over the error fixture
+  keeps going and produces several artifacts; `-jobs=2` and
+  `-minimize_crash=1` re-exec through the wrapper; oracle the artifacts and
+  the wrapper path in libFuzzer's log, in `tests/testthat/test-reexec.R`.
+- The `quit()` harness: what it does is recorded and tested, in
+  `tests/testthat/test-bridge.R`.
+
+**Exit criteria.**
+
+- Every **Tests.** line passes on the full profile's Ubuntu and macOS legs,
+  and was seen to fail.
+- A dispatched step-20 gctorture run is green on the pull request's last
+  commit.
+- If `-fork` / `-jobs` cannot be made to re-exec, the claim is dropped (in
+  zufuzz's design) rather than shipped.
+
+**Design.** zufuzz [§4 In-process][d4], [§4 Signals][d4sig],
+[§4 Timeouts, memory, interrupts][d4time], [§4 Unguided baseline][d4base].
+
+## Stage E2 — In-process sidecars, fingerprint gate, per-input controls
+
+**Issue.** [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** E1.
+
+**CI.** `quick`.
+
+**Goal.** The companion's findings carry the same sidecars and
+fingerprints as zufuzz's other engines, and the per-input controls work
+in-process.
+
+**Work.**
+
+- The bridge honours `ZUFUZZ_EXPECT_FINGERPRINT`: on a mismatch the
+  callback returns normally.
+- `before_each`, `rng_seed`, `gc_torture` in the in-process callback.
+- `coverage_out` from an `atexit` handler, as an extra on top of zufuzz's
+  run-once report.
+- `-minimize_crash` acceleration wired into zufuzz's `minimize()` (a zufuzz
+  pull request).
+
+**Tests.** All in subprocesses.
+
+- Fingerprint gate: a two-error fixture aborts only on the expected error;
+  oracle the fixture's two known fingerprints, in
+  `tests/testthat/test-gate.R`.
+- `rng_seed` and `gc_torture` behave in-process as in zufuzz Stage 4;
+  oracle zufuzz's run-once results on the same inputs, in
+  `tests/testthat/test-controls.R`.
+- `coverage_out` is written on the finding and timeout exit paths, not only
+  on a clean exit; oracle zufuzz's run-once `coverage_out` over the same
+  inputs, in `tests/testthat/test-coverage.R`.
+- Cross-engine fingerprint: one finding's fingerprint is the same under the
+  companion, AFL++ and `replay()`, in `tests/testthat/test-gate.R`.
+
+**Exit criteria.**
+
+- Every **Tests.** line passes on the quick profile and was seen to fail.
+
+**Design.** zufuzz [§4 R-level determinism aids][d4det],
+[§6][d6], [§8][d8], [§9][d9].
+
+## Gate A — Bridge viable in R
+
+**Issue.** [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** E2.
+
+**CI.** `full — the evidence is the macOS leg and an ASan-preloaded Linux
+run, neither of which the quick profile has.`
+
+**Goal.** Evidence, not code: the bridge works in R on both platforms, so
+E3 and zufuzz's companion-dependent stages can build on it.
+
+**Work.**
+
+- Run every E1–E2 fixture on Ubuntu (GCC) and macOS (Apple clang), and on
+  Linux with and without `LD_PRELOAD` of an ASan runtime.
+- Run 10 000 consecutive escaped errors under `-fork=1 -ignore_crashes=1`
+  and measure memory.
+- Record the result here and in zufuzz's roadmap.
+
+**Tests.**
+
+- Platform equality: each E1–E2 fixture's outcome on macOS and on Linux
+  with ASan preloaded equals its outcome on plain Linux, in
+  `tests/testthat/test-gate-a.R`, on those legs.
+- Leaks: memory after 10 000 escaped errors grows by no more than
+  libFuzzer's own reporting accounts for, in a script under `tools/` whose
+  output is recorded here.
+
+**Exit criteria.**
+
+- Both tests pass on the full profile. If the signal or unwind strategy
+  fails on a platform, that platform is dropped from the companion rather
+  than worked around in user documentation; zufuzz itself is unaffected.
+
+**Design.** zufuzz [§4 Signals][d4sig], [§16][d16] items 1, 3, 5, 6.
+
+## Stage E3 — Preload object and Configuration B
+
+**Issue.** [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** Gate A.
+
+**CI.** `quick`. The sanitized evidence is zufuzz's Docker image (zufuzz
+Stage 10), not a leg here.
+
+**Goal.** A target package built with sanitizers can be fuzzed under the
+companion on stock R, with libFuzzer's sancov definitions ahead of the ASan
+runtime's.
+
+**Work.**
+
+- Build `zufuzz_preload.so` (libFuzzer plus bridge glue, linked with
+  `-fsanitize=address` when requested).
+- `preload_path()`, exported and documented.
+- zufuzz's `fuzz_file(env =)` sets `LD_PRELOAD` for the child
+  (`DYLD_INSERT_LIBRARIES` on macOS, expected to hit SIP).
+- The startup check on libFuzzer's `Loaded N modules (M inline 8-bit
+  counters)` line.
+
+**Tests.**
+
+- `preload_path()` returns an existing object that defines the sancov
+  callbacks; oracle `nm`, in `tests/testthat/test-preload.R`.
+- Symbol order: with the preload, the target's callbacks bind to
+  libFuzzer's definitions, shown by `M` exceeding the R site count in the
+  startup line; zufuzz Stage 10's companion-path criteria in the Docker
+  image.
+- The startup check warns when a sanitized configuration was requested and
+  no native counters appeared, in `tests/testthat/test-preload.R`.
+
+**Exit criteria.**
+
+- zufuzz Stage 10's companion-path criteria pass in the Docker image.
+- `preload_path()` tests pass on the quick profile and were seen to fail.
+
+**Design.** zufuzz [§10 Two ways to get a sanitized R process][d10cfg],
+[§10 The symbol-resolution trap][d10trap].
+
+## Stage E4 — Assurance
+
+**Issue.** [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** E3.
+
+**CI.** `quick`.
+
+**Goal.** No new features. `.agents/assurance.md` is complete for the kinds
+the package declares.
+
+**Work.**
+
+- Every required check wired, `alloc-failure` included; `mutation` and
+  `fuzz` rows done or `n/a` with a reason.
+- Every row of `.agents/assurance.md` filled: the artifact and sidecar
+  boundary, the registered region as a long-lived object.
+- The mutation survivors (if any) and native-coverage gaps read; the ones
+  that are missing oracles filed as issues.
+
+**Tests.** Whatever the gaps need; each new test names its oracle.
+
+**Exit criteria.**
+
+- `assurance.yml` green.
+- Every remaining `gap #<issue>` closed or moved under "After 0.1.0" with a
+  reason.
+
+**Design.** The shared assurance rules; zufuzz [§14][d14].
+
+## Stage E5 — Full CI
+
+**Issue.** [#8](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/8),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** E4.
+
+**CI.** `full` (always).
+
+**Goal.** No new features. The full r-actions profile is green on the
+default branch's code.
+
+**Work.**
+
+- Run the full profile (`full-ci` label) and fix what it finds: valgrind,
+  ASan, the Linux and macOS legs, `nosuggests`, `nold`, cran-special
+  (whose compiled-code NOTEs about `abort` and stderr are expected, design
+  §13).
+- Dispatch gctorture at step 20 on the branch and fix what it finds.
+
+**Tests.** Each fix carries its test.
+
+**Exit criteria.**
+
+- A full-profile run green on the pull request, a dispatched one green on
+  the merge commit, and a dispatched step-20 gctorture run green on the
+  pull request's last commit.
+
+**Design.** zufuzz [§13][d13].
+
+## Stage E6 — v0.1.0 readiness
+
+**Issue.** [#9](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/9),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** E5.
+
+**CI.** `full` (always).
+
+**Goal.** zufuzz.libfuzzer 0.1.0 is released on r-universe and installs
+the way zufuzz tells users to install it. There is no CRAN submission and
+no `cran-comments.md`.
+
+**Work.**
+
+- `Version: 0.1.0` and the matching `NEWS.md` heading.
+- `urlchecker::url_check()` and `spelling::spell_check_package()` clean.
+- Drop `Remotes:` if zufuzz is on CRAN by then; otherwise zufuzz must be
+  resolvable from the universe (see Blocking open questions).
+- Tag `0.1.0` on the release commit and publish the GitHub release
+  `zufuzz.libfuzzer 0.1.0` with the `NEWS.md` section.
+- Add the package to `pedrobtz/pedrobtz.r-universe.dev`'s `packages.json`
+  (`"branch": "*release"`, as the other entries).
+
+**Tests.** No new behaviour.
+
+**Exit criteria.**
+
+- A full-profile r-actions run green on the merge commit.
+- The r-universe build of 0.1.0 is green on Linux and macOS.
+- On a clean machine, `install.packages("zufuzz.libfuzzer", repos =
+  c("https://pedrobtz.r-universe.dev", getOption("repos")))`, the repository
+  in zufuzz's `Additional_repositories`, installs it and zufuzz's
+  `engines()` reports it. This is the check zufuzz's
+  [Stage 20][z20] relies on.
+
+**Design.** zufuzz [§13][d13].
+
+## Stage E7 — Review
+
+**Issue.** [#10](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/10),
+sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
+
+**Depends on.** E6.
+
+**CI.** `full` (always).
+
+**Goal.** No new features. The release is reviewed once, by
+`pkg-critical-review` (code, tests and style). There is no CRAN review,
+since the package is never submitted.
+
+**Work.**
+
+- Run `pkg-critical-review`. Its blocking and required findings become
+  sub-issues of the Review issue and are fixed together in one pull request
+  that closes each of them.
+
+**Tests.** Each fix carries its test.
+
+**Exit criteria.**
+
+- Every blocking and required review issue closed, `NEWS.md` reflecting any
+  user-visible fix, and a full-profile run green on the default branch.
+  A fix after 0.1.0 is tagged ships as 0.1.1 through the same release path.
+- No pull request closes the Review issue; the review skill does.
+
+**Design.** zufuzz [§15][d15].
+
+## Owned elsewhere
+
+- **Comparison forwarding** (`__sanitizer_weak_hook_memcmp` and friends,
+  synthetic `pc` per site) is code in this package's bridge, but its stage
+  is zufuzz's [Stage 9][z9], which depends on E2 and holds the exit
+  criteria. It lands here as a pull request linked from zufuzz's #26.
+- **zutoml under the companion** is zufuzz's Stage 17, after E3.
+
+## After 0.1.0
+
+- **Track N — Native coverage feasibility** (can start after E1; does not
+  block 0.1.0). Run in zufuzz's Docker image on the fixture package (a
+  `.Call` wrapper with several branches and a heap overflow behind a 4-byte
+  magic prefix): build with `-fsanitize=address,fuzzer-no-link`; run under
+  both companion configurations with the preload; assert `M` exceeds the R
+  site count; show R counters constant while native features grow; solve
+  the magic prefix through native `trace-cmp`; confirm the overflow's
+  artifact replays to the same `SUMMARY:` line; record toolchain
+  requirements (Clang version, `compiler-rt`, what GCC-built targets do,
+  whether Apple clang can work). Use `ZUFUZZ_LIBFUZZER_LIB` to test an
+  ABI-matched clang build against the vendored one. Decide: support native
+  coverage as a documented feature in 0.2, or restrict it to the Docker
+  image. No experimental code becomes a package dependency. Design: zufuzz
+  [§10][d10], [§16][d16] item 7.
+- An R-level custom mutator API, behind the bridge's
+  `LLVMFuzzerCustomMutator` / `LLVMFuzzerCustomCrossOver` hooks (design §4):
+  0.2, per zufuzz [§2][d2] "0.1.0 excludes".
+
+## Blocking open questions
+
+- **How r-universe resolves `Depends: zufuzz` before zufuzz is on CRAN**
+  blocks E6. zufuzz's Stage 20 releases both packages together, and zufuzz
+  is not in `packages.json` today. Either zufuzz is accepted by CRAN first,
+  or it is added to the universe too. The decision belongs in zufuzz's
+  design §13.
+
+[zrm]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/roadmap.md#companion-track--zufuzzlibfuzzer
+[z9]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/roadmap.md#stage-9--comparison-tracing-companion-engine
+[z20]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/roadmap.md#stage-20--v010-readiness
+[d2]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#010-excludes
+[d4]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#in-process-the-zufuzzlibfuzzer-companion-linux-and-macos
+[d4sig]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#signals-the-r-specific-trap
+[d4time]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#timeouts-memory-interrupts
+[d4det]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#r-level-determinism-aids
+[d4base]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#unguided-baseline
+[d6]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#6-coverage-representation
+[d8]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#8-corpus-artifacts-metadata
+[d9]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#9-reproduction-findings-minimization
+[d10]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#10-native-code-sanitizers-native-coverage
+[d10cfg]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#two-ways-to-get-a-sanitized-r-process-linux-first
+[d10trap]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#the-symbol-resolution-trap-why-atheris-ships-asan_with_fuzzerso
+[d13]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#13-packaging-constraints
+[d14]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#14-validation-and-gates
+[d15]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#15-architecture-and-implementation-map
+[d16]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#16-open-items-to-verify-empirically-not-assumptions
