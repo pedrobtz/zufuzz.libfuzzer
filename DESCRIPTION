@@ -1,14 +1,26 @@
 Package: zufuzz.libfuzzer
-Title: What the Package Does (One Line, Title Case)
+Title: In-Process 'libFuzzer' Engine for 'zufuzz'
 Version: 0.0.0.9000
-Authors@R: 
-    person("First", "Last", , "first.last@example.com", role = c("aut", "cre"))
-Description: What the package does (one paragraph).
+Authors@R:
+    person("Pedro", "Baltazar", , "pedrobtz@gmail.com",
+           role = c("aut", "cre", "cph"))
+Description: The in-process fuzzing engine for the 'zufuzz' package, on
+    Linux and macOS. It vendors 'libFuzzer' from a pinned 'LLVM' release and
+    drives it through 'LLVMFuzzerRunDriver', registering the coverage
+    counters that 'zufuzz' instruments R code into. A bridge resets R's
+    signal handlers, runs each input under unwind protection, and turns an
+    escaped R error into a crash artifact with a JSON sidecar, gated by an
+    expected fingerprint while minimizing. A re-exec wrapper supports
+    '-fork', '-jobs' and '-minimize_crash', and preload_path() gives the
+    object to preload for sanitized targets. Distributed through r-universe,
+    never 'CRAN'.
 License: MIT + file LICENSE
-Config/roxygen2/version: 8.1.1
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
-Suggests: 
+Suggests:
     testthat (>= 3.0.0)
+URL: https://github.com/pedrobtz/zufuzz.libfuzzer,
+    https://pedrobtz.github.io/zufuzz.libfuzzer/
+BugReports: https://github.com/pedrobtz/zufuzz.libfuzzer/issues
 Config/testthat/edition: 3
-URL: https://pedrobtz.github.io/zufuzz.libfuzzer/
+Config/roxygen2/version: 8.1.1

@@ -1,3 +1,4 @@
 # zufuzz.libfuzzer (development version)
 
-* Initial CRAN submission.
+* Package identity, design pointer and roadmap to 0.1.0. No functionality
+  yet.
