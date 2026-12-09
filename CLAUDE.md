@@ -138,6 +138,11 @@ Established by E0:
   (FuzzerIOPosix), `-Wno-nonnull` (FuzzerMutate), `-Wno-address`
   (FuzzerLoop), all GCC's. A new warning fails `libfuzzer.yaml`; add a flag
   for that object with its reason, never a global one, never a patch.
+- **`FuzzerTracePC.o` is compiled with `-fno-sanitize=all`.** GCC 15
+  under any `-fsanitize=` declares `__sanitizer_cov_trace_switch` as a
+  builtin with another signature, and libFuzzer's definition is then an
+  error (seen in the sanitizer jobs, 2026-12-09; no LLVM release up to 21
+  changes the definition). `src/Makevars.in` has the rule.
 - **`MemMemTable::Get()` copies zero bytes from `nullptr`** (FuzzerTracePC.h,
   the `-Wnonnull` above). UBSan's `nonnull-attribute` can report it once a
   campaign runs with `-use_memmem`; it is upstream's and harmless.

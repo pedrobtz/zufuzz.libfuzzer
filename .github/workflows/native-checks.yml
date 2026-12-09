@@ -41,8 +41,16 @@ jobs:
   rchk:
     uses: pedrobtz/r-actions/.github/workflows/rchk.yml@v1
     with:
-      # zufuzz is not on CRAN, and the rchk image reads no Remotes:.
+      # zufuzz is not on CRAN, and the rchk image reads no Remotes:. It
+      # installs each entry with repos = NULL, so zufuzz's own CRAN
+      # dependencies come first, from CRAN's read-only GitHub mirror, in
+      # dependency order. Drop all of it once zufuzz is on CRAN.
       github-packages: |
+        cran/R6
+        cran/ps
+        cran/processx
+        cran/digest
+        cran/jsonlite
         pedrobtz/zufuzz
       # libFuzzer calls no R API, so rchk has nothing to find in it; the
       # bridge is what it analyses.

@@ -133,6 +133,10 @@ deviations, none changing scope:
   `_Exit`, `stderr`) as a WARNING, not the NOTE design §13 expected, and
   the `-Wno-*` flags above as a "compilation flags used" WARNING. Both are
   in `R-CMD-check.yaml`'s `allowed-warnings`; every other warning fails.
+- GCC 15 with a sanitizer on refuses to compile `FuzzerTracePC.cpp`
+  (its `__sanitizer_cov_trace_switch` "ambiguates" a GCC builtin); that
+  object is built with `-fno-sanitize=all`, as compiler-rt builds its
+  runtimes unsanitized anyway.
 - gctorture runs from its own caller, `gctorture.yml`, as r-actions'
   example ships it, not inside `native-checks.yml`.
 - `analyzers.yml` reads C only, and the bridge is C++: the row is

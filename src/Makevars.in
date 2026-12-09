@@ -9,6 +9,16 @@ OBJECTS = bridge.o@ZUFUZZ_OBJECTS@
 # The rules below would otherwise become make's default goal.
 all: $(SHLIB)
 
+# FuzzerTracePC.cpp defines the sancov callbacks, and GCC 15 under any
+# -fsanitize= (the sanitizer jobs) declares __sanitizer_cov_trace_switch as
+# a builtin, (unsigned long, void *), which libFuzzer's (uint64_t,
+# uint64_t *) definition then "ambiguates", an error. -fno-sanitize=all
+# turns those builtins off for this object alone. libFuzzer marks these
+# callbacks no_sanitize anyway, and compiler-rt never builds its runtimes
+# with a sanitizer, so nothing that was checked is lost.
+libfuzzer/FuzzerTracePC.o: libfuzzer/FuzzerTracePC.cpp
+	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -fno-sanitize=all -c libfuzzer/FuzzerTracePC.cpp -o $@
+
 # Compiler noise from the vendored tree, silenced for that object alone,
 # after R's and the user's flags, because src/libfuzzer/ is never patched.
 # All three are GCC's (13, measured 2026-12-09); Apple clang and Ubuntu's
