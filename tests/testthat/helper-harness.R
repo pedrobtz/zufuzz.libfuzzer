@@ -31,44 +31,63 @@ sha1_of <- function(bytes) {
   digest::digest(bytes, algo = "sha1", serialize = FALSE)
 }
 
-# The library holding an installed copy of this package that has every R
-# function the namespace under test has, or NA.
+# The library holding an installed copy of this package whose R functions
+# are those of the namespace under test, the same names with the same
+# formals and bodies, or NA. Names alone are not enough: Stage E2 changed
+# libfuzzer_engine()'s arguments and the bridge's arity, and a stale copy
+# with the same names (one a cached CI library kept) ran the old bridge.
 installed_companion_lib <- function(
   libs = .libPaths(),
   ns = asNamespace("zufuzz.libfuzzer")
 ) {
+  # Under covr (R_COVR=true) the namespace's bodies carry covr's counters
+  # and the installed ones do not; that copy is covr's own install of the
+  # source under test, so names are compared there.
+  covr <- identical(Sys.getenv("R_COVR"), "true")
+  same <- function(a, b) {
+    covr ||
+      (identical(deparse(formals(a)), deparse(formals(b))) &&
+        identical(deparse(body(a)), deparse(body(b))))
+  }
   for (lib in libs) {
-    index <- file.path(lib, "zufuzz.libfuzzer", "R", "zufuzz.libfuzzer.rdx")
-    if (!file.exists(index)) {
+    filebase <- file.path(lib, "zufuzz.libfuzzer", "R", "zufuzz.libfuzzer")
+    if (!file.exists(paste0(filebase, ".rdx"))) {
       next
     }
-    installed <- names(readRDS(index)$variables)
+    installed <- new.env()
+    lazyLoad(filebase, envir = installed)
     loaded <- Filter(
       function(nm) is.function(get(nm, envir = ns)),
       ls(ns, all.names = TRUE)
     )
-    return(if (all(loaded %in% installed)) lib else NA_character_)
+    current <- all(vapply(
+      loaded,
+      function(nm) {
+        exists(nm, envir = installed, inherits = FALSE) &&
+          same(get(nm, envir = installed), get(nm, envir = ns))
+      },
+      logical(1)
+    ))
+    return(if (current) lib else NA_character_)
   }
   NA_character_
 }
 
-# The library the children load this package from: a current installed
-# copy, or, with ZUFLF_TEST_INSTALL=true, one built from the source tree
-# into a temporary library once per test process. The second is for CI jobs
-# that test the source tree without installing it (gctorture.yml's
-# testthat::test_local()), where every campaign test would otherwise skip.
+# The library the children load this package from: with
+# ZUFLF_TEST_INSTALL=true, one built from the source tree into a temporary
+# library once per test process, whatever is installed; otherwise a current
+# installed copy. The first is for CI jobs that test the source tree without
+# installing it (gctorture.yml's testthat::test_local()), where every
+# campaign test would otherwise skip, or run against whatever copy the
+# job's cached library holds.
 companion_lib <- local({
   built <- NULL
   function() {
-    found <- installed_companion_lib()
-    if (!is.na(found)) {
-      return(found)
-    }
     if (!is.null(built)) {
       return(built)
     }
     if (!identical(Sys.getenv("ZUFLF_TEST_INSTALL"), "true")) {
-      return(NA_character_)
+      return(installed_companion_lib())
     }
     src <- normalizePath(testthat::test_path("..", ".."), mustWork = TRUE)
     if (!file.exists(file.path(src, "DESCRIPTION"))) {
@@ -302,4 +321,41 @@ run_driver_calls <- function(calls) {
   )
   lines <- if (file.exists(out)) trimws(readLines(out, warn = FALSE))
   list(status = res$status, lines = lines, stderr = res$stderr)
+}
+
+# Writes each of `inputs` (raw vectors) to `wd` as in-1, in-2, ... and
+# returns their names, for libFuzzer's individual-files mode (and run-once),
+# which runs exactly those inputs, in that order, once each.
+input_files <- function(wd, inputs) {
+  names <- sprintf("in-%d", seq_along(inputs))
+  for (i in seq_along(inputs)) {
+    writeBin(inputs[[i]], file.path(wd, names[[i]]))
+  }
+  names
+}
+
+# The sidecar of the artifact named `name` in a campaign's artifact
+# directory.
+sidecar_of <- function(res, name) {
+  jsonlite::read_json(
+    file.path(res$artifact_dir, paste0(name, ".json")),
+    simplifyVector = TRUE
+  )
+}
+
+# The fingerprint run-once gives `input` under `harness` (engine "none"),
+# from the sidecar it writes: the oracle for the companion's.
+run_once_fingerprint <- function(harness, input) {
+  wd <- campaign_dir()
+  res <- run_harness(
+    harness,
+    input_files(wd, list(input)),
+    env = c(ZUFLF_TEST_ENGINE = "none"),
+    wd = wd,
+    corpus = FALSE
+  )
+  testthat::expect_identical(res$status, 0L)
+  name <- paste0("crash-", sha1_of(input))
+  testthat::expect_identical(res$artifacts, name)
+  sidecar_of(res, name)$fingerprint
 }

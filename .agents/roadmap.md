@@ -37,7 +37,7 @@ These come from zufuzz's roadmap and hold for every stage:
 | --- | --- | --- | --- | --- | --- |
 | E0 | [Foundation with vendored libFuzzer](#stage-e0--foundation-with-vendored-libfuzzer) | full | [#2](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2) | [#15](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/15) | 2026-12-09 |
 | E1 | [Bridge: driver, artifacts, signals, unwind](#stage-e1--bridge-driver-artifacts-signals-unwind) | full | [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3) | [#16](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/16) | 2026-12-09 |
-| E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | | |
+| E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | [#18](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/18) | 2026-12-09 |
 | A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | | |
 | E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | | |
 | E4 | [Assurance](#stage-e4--assurance) | quick | [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7) | | |
@@ -257,6 +257,21 @@ in-process.
   run-once report.
 - `-minimize_crash` acceleration wired into zufuzz's `minimize()` (a zufuzz
   pull request).
+
+Deviations (2026-12-09):
+
+- `coverage_out` is not written from an `atexit` handler. libFuzzer ends a
+  timeout, a native crash, an OOM and an interrupt with `_Exit()`, and a
+  finding is the bridge's `abort()`, so no exit handler runs on the paths
+  the test below names. The bridge keeps the campaign's sums and has zufuzz
+  rewrite the report whenever they change; zufuzz's design §6 records the
+  decision, and the refusal of `coverage_out` under `-fork`, `-jobs` and
+  `-merge`.
+- The gate and the per-input controls needed no bridge code: zufuzz's
+  `run_input()` (E1) already applies them, so the stage adds their tests.
+- The AFL++ half of the cross-engine test runs on a new `afl-engine` job
+  in `R-CMD-check.yaml`, AFL++ from apt as in zufuzz; elsewhere it skips.
+- zufuzz's side is [pedrobtz/zufuzz#105](https://github.com/pedrobtz/zufuzz/pull/105).
 
 **Tests.** All in subprocesses.
 

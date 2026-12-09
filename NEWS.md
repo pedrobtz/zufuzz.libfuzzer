@@ -1,5 +1,16 @@
 # zufuzz.libfuzzer 0.0.0.9000
 
+* Findings carry the same fingerprints as under zufuzz's other engines,
+  and the per-input controls work in-process (Stage E2, #4): with
+  `ZUFUZZ_EXPECT_FINGERPRINT` set, an R error with another fingerprint
+  returns to libFuzzer instead of aborting, which is what lets zufuzz's
+  `minimize()` run libFuzzer's `-minimize_crash` without switching bugs;
+  `before_each`, `rng_seed` and `gc_torture` act on each input as under
+  run-once.
+* `fuzz(engine = "libfuzzer", coverage_out =)` writes zufuzz's coverage
+  report during the campaign: the bridge sums the counters across inputs
+  and rewrites the report whenever the sums change, so it is current
+  however the campaign ends, a timeout or a finding included.
 * A harness that calls `fuzz(engine = "libfuzzer")` and is run as
   `Rscript harness.R corpus/` is a libFuzzer campaign in that process
   (Stage E1, #3). The bridge registers zufuzz's counter region with

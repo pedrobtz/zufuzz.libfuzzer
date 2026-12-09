@@ -144,11 +144,13 @@ test_that("the driver entry point refuses bad arguments before starting", {
   skip_without_installed_companion()
   # In a child: a refusal that went missing would start a campaign.
   res <- run_driver_calls(c(
-    "character(0), f",
-    "1, f",
-    "c('x', NA), f",
-    "'x', 'not a function'",
-    "'x', NULL"
+    "character(0), f, NULL",
+    "1, f, NULL",
+    "c('x', NA), f, NULL",
+    "'x', 'not a function', NULL",
+    "'x', NULL, NULL",
+    "'x', f, 'not a function'",
+    "'x', f, 1"
   ))
   expect_identical(res$status, 0L)
   expect_identical(
@@ -158,7 +160,9 @@ test_that("the driver entry point refuses bad arguments before starting", {
       "error: argv must be a character vector with argv[0] first",
       "error: argv must not contain NA",
       "error: run_input must be a function",
-      "error: run_input must be a function"
+      "error: run_input must be a function",
+      "error: coverage must be a function or NULL",
+      "error: coverage must be a function or NULL"
     )
   )
 })
@@ -168,8 +172,8 @@ test_that("the driver runs once per process", {
   # -help=1 is the one flag that returns from the driver, so a second call
   # can be made, and is refused.
   res <- run_driver_calls(c(
-    "c('zflf', '-help=1'), f",
-    "c('zflf', '-help=1'), f"
+    "c('zflf', '-help=1'), f, NULL",
+    "c('zflf', '-help=1'), f, NULL"
   ))
   expect_identical(res$status, 0L)
   expect_identical(

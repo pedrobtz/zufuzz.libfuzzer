@@ -10,11 +10,21 @@
 #              then the named flags
 #   harness    the harness script's path, NA when R runs no script
 #   wrapper    where to write the re-exec wrapper, .zufuzz/bin/<sha1>.sh
+#   coverage   with coverage_out only: function(hits) writing zufuzz's
+#              run-once coverage report for the hit counts given; the bridge
+#              keeps the campaign's sums and calls it whenever they change
+#              (Stage E2)
 #
 # and has already switched the counter sink to "libfuzzer". This side writes
 # the wrapper, makes it argv[0], and calls the driver, which never returns.
 
-libfuzzer_engine <- function(run_input, args, harness, wrapper) {
+libfuzzer_engine <- function(
+  run_input,
+  args,
+  harness,
+  wrapper,
+  coverage = NULL
+) {
   if (
     !is.character(harness) ||
       length(harness) != 1L ||
@@ -35,7 +45,7 @@ libfuzzer_engine <- function(run_input, args, harness, wrapper) {
     ))
   }
   argv0 <- write_wrapper(wrapper, harness)
-  .Call(native("zflf_run_driver"), c(argv0, args), run_input)
+  .Call(native("zflf_run_driver"), c(argv0, args), run_input, coverage)
 }
 
 # The re-exec wrapper (design §4, "Timeouts, memory, interrupts"; §8):

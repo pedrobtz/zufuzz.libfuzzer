@@ -267,6 +267,10 @@ void *zflf_own_symbol(const char *name, void *fallback) {
     return sym != nullptr ? sym : fallback;
 }
 
+// The registered region, kept for the coverage sums (Stage E2).
+uint8_t *zflf_region = nullptr;
+size_t zflf_region_n = 0;
+
 size_t zflf_register_region(void) {
     typedef void (*accessor_fn)(uint8_t **, uint8_t **);
     accessor_fn accessor =
@@ -278,6 +282,8 @@ size_t zflf_register_region(void) {
         return 0;
     }
     size_t n = (size_t) (end - start);
+    zflf_region = start;
+    zflf_region_n = n;
     // libFuzzer wants a PC table of the same length as the counters (it
     // reports a mismatch as a compiler bug). Each site's "PC" is its
     // counter's address: unique, stable for the campaign, and never
@@ -329,8 +335,7 @@ SEXP zflf_eval_input(void *p) {
 // from R's handler stack, and in full: nothing is copied or cut. Only
 // fields read without evaluating anything, so the handler cannot itself
 // raise an error.
-SEXP zflf_on_error(SEXP cond, void *) {
-    zflf_escaped = true;
+const char *zflf_condition_message(SEXP cond) {
     const char *message = "(no message)";
     if (TYPEOF(cond) == VECSXP) {
         SEXP names = Rf_getAttrib(cond, R_NamesSymbol);
@@ -347,6 +352,12 @@ SEXP zflf_on_error(SEXP cond, void *) {
             }
         }
     }
+    return message;
+}
+
+SEXP zflf_on_error(SEXP cond, void *) {
+    zflf_escaped = true;
+    const char *message = zflf_condition_message(cond);
     REprintf("==zufuzz== Uncaught R error\n  message:     %s\n"
              "  (raised outside the target, by fuzz()'s own code or "
              "before_each)\n",
@@ -378,6 +389,77 @@ void zflf_on_unwind(void *, Rboolean jump) {
     }
 }
 
+// -- coverage_out (Stage E2) ---------------------------------------------
+//
+// zufuzz's design §6: with coverage_out, zufuzz hands over coverage(hits),
+// its run-once writer for the counts passed. libFuzzer zeroes the region
+// before every input (TracePC::ResetMaps), so the campaign's counts are
+// summed here, saturating at 255 as run-once's counters do, and the report
+// is rewritten whenever the sums change. Not from an atexit handler:
+// libFuzzer ends a timeout, a native crash, an OOM and an interrupt with
+// _Exit(), and a finding is our own abort(), so none would run it. The
+// report is therefore current for every input that completed, on every
+// exit path, and an input that saturates nothing new costs no write.
+
+SEXP zflf_coverage_call = nullptr; // coverage(<integer>), or nullptr
+uint8_t *zflf_sums = nullptr;
+
+// Adds the region into the sums; true if any sum changed.
+bool zflf_accumulate(void) {
+    bool changed = false;
+    for (size_t i = 0; i < zflf_region_n; i++) {
+        uint8_t hit = zflf_region[i];
+        if (hit == 0 || zflf_sums[i] == 255) {
+            continue;
+        }
+        unsigned sum = (unsigned) zflf_sums[i] + hit;
+        zflf_sums[i] = (uint8_t) (sum > 255 ? 255 : sum);
+        changed = true;
+    }
+    return changed;
+}
+
+SEXP zflf_eval_coverage(void *) {
+    SEXP hits = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) zflf_region_n));
+    int *h = INTEGER(hits);
+    for (size_t i = 0; i < zflf_region_n; i++) {
+        h[i] = zflf_sums[i];
+    }
+    SETCADR(zflf_coverage_call, hits);
+    Rf_eval(zflf_coverage_call, R_GlobalEnv);
+    SETCADR(zflf_coverage_call, R_NilValue);
+    UNPROTECT(1);
+    return R_NilValue;
+}
+
+// A report that cannot be written is said once per failure and is not a
+// finding: the campaign goes on, and the next change tries again.
+SEXP zflf_on_coverage_error(SEXP cond, void *) {
+    REprintf("==zufuzz== cannot write coverage_out: %s\n",
+             zflf_condition_message(cond));
+    return R_NilValue;
+}
+
+SEXP zflf_guarded_coverage(void *p) {
+    return R_tryCatchError(zflf_eval_coverage, p, zflf_on_coverage_error,
+                           nullptr);
+}
+
+void zflf_write_coverage(void) {
+    if (zflf_coverage_call == nullptr) {
+        return;
+    }
+    SETCADR(zflf_coverage_call, R_NilValue);
+    R_UnwindProtect(zflf_guarded_coverage, nullptr, zflf_on_unwind, nullptr,
+                    zflf_cont);
+}
+
+void zflf_update_coverage(void) {
+    if (zflf_coverage_call != nullptr && zflf_accumulate()) {
+        zflf_write_coverage();
+    }
+}
+
 // libFuzzer's user callback (design §4, "In-process"). Returns 0, or does
 // not return.
 int zflf_callback(const uint8_t *data, size_t size) {
@@ -385,12 +467,15 @@ int zflf_callback(const uint8_t *data, size_t size) {
     zflf_escaped = false;
     SEXP out = R_UnwindProtect(zflf_guarded_input, &in, zflf_on_unwind,
                                nullptr, zflf_cont);
-    if (zflf_escaped) {
-        zflf_abort();
-    }
     // run_input() returns TRUE once it has reported a finding and written
-    // its sidecar: what Atheris does for an uncaught exception.
-    if (TYPEOF(out) == LGLSXP && XLENGTH(out) == 1 && LOGICAL(out)[0] == 1) {
+    // its sidecar: what Atheris does for an uncaught exception. A gated
+    // error (ZUFUZZ_EXPECT_FINGERPRINT set, another fingerprint) is FALSE,
+    // so the callback returns as for a normal input.
+    bool finding = zflf_escaped || (TYPEOF(out) == LGLSXP &&
+                                    XLENGTH(out) == 1 && LOGICAL(out)[0] == 1);
+    // The input's own coverage counts, finding or not, as under run-once.
+    zflf_update_coverage();
+    if (finding) {
         zflf_abort();
     }
     return 0;
@@ -404,7 +489,7 @@ extern "C" {
 // Registers the region, resets the signals, and calls the driver, which
 // exits the process; it returns only for a flag like -help=1, and then its
 // result is returned.
-SEXP zflf_run_driver(SEXP argv_, SEXP run_input_) {
+SEXP zflf_run_driver(SEXP argv_, SEXP run_input_, SEXP coverage_) {
     if (!Rf_isString(argv_) || XLENGTH(argv_) < 1) {
         Rf_error("argv must be a character vector with argv[0] first");
     }
@@ -415,6 +500,9 @@ SEXP zflf_run_driver(SEXP argv_, SEXP run_input_) {
     }
     if (!Rf_isFunction(run_input_)) {
         Rf_error("run_input must be a function");
+    }
+    if (coverage_ != R_NilValue && !Rf_isFunction(coverage_)) {
+        Rf_error("coverage must be a function or NULL");
     }
     if (zflf_started) {
         Rf_error("the libFuzzer driver has already run in this process");
@@ -442,6 +530,19 @@ SEXP zflf_run_driver(SEXP argv_, SEXP run_input_) {
     UNPROTECT(2);
 
     zflf_register_region();
+    if (coverage_ != R_NilValue) {
+        // Never freed, like the PC table: the driver does not return.
+        zflf_sums = (uint8_t *) calloc(zflf_region_n > 0 ? zflf_region_n : 1, 1);
+        if (zflf_sums == nullptr) {
+            Rf_error("zufuzz.libfuzzer: cannot allocate the coverage sums");
+        }
+        zflf_coverage_call = PROTECT(Rf_lang2(coverage_, R_NilValue));
+        R_PreserveObject(zflf_coverage_call);
+        UNPROTECT(1);
+        // The report before any input, as run-once writes over no inputs:
+        // a campaign that times out on its first input still leaves one.
+        zflf_write_coverage();
+    }
     zflf_reset_signals();
     zflf_report_signals();
     zflf_started = true;
@@ -458,7 +559,7 @@ static const R_CallMethodDef call_methods[] = {
     {"zflf_region_size", (DL_FUNC) &zflf_region_size, 0},
     {"zflf_global_symbol", (DL_FUNC) &zflf_global_symbol, 1},
     {"zflf_libfuzzer_source", (DL_FUNC) &zflf_libfuzzer_source, 0},
-    {"zflf_run_driver", (DL_FUNC) &zflf_run_driver, 2},
+    {"zflf_run_driver", (DL_FUNC) &zflf_run_driver, 3},
     {nullptr, nullptr, 0}};
 
 attribute_visible void R_init_zufuzz_libfuzzer(DllInfo *dll) {
