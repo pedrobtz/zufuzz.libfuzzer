@@ -39,7 +39,7 @@ the design doc decides.
 
 ## Current state
 
-Stages E0 and E1 of
+Stages E0, E1 and E2 of
 [`.agents/roadmap.md`](https://pedrobtz.github.io/zufuzz.libfuzzer/.agents/roadmap.md)
 are done (2026-12-09): libFuzzer vendored from LLVM 18.1.8 and linked
 into the shared object, and the bridge that runs a campaign:
@@ -47,10 +47,12 @@ into the shared object, and the bridge that runs a campaign:
 libFuzzer campaign, its findings libFuzzer’s `crash-`/`timeout-`
 artifacts, and `-fork`, `-jobs` and `-minimize_crash` re-execute through
 the wrapper. It needs zufuzz’s dispatch to the companion
-(pedrobtz/zufuzz#104). Next is E2 (the fingerprint gate, per-input
-controls and `coverage_out` in-process). `DESCRIPTION` has
-`Depends: zufuzz` with `Remotes: pedrobtz/zufuzz` while zufuzz is not on
-CRAN.
+(pedrobtz/zufuzz#104). E2 tests the fingerprint gate and the per-input
+controls in-process, writes `coverage_out` during a campaign, and gave
+zufuzz’s `minimize()` its `-minimize_crash` accelerator (zufuzz’s side
+in the zufuzz pull request the roadmap names). Next is Gate A.
+`DESCRIPTION` has `Depends: zufuzz` with `Remotes: pedrobtz/zufuzz`
+while zufuzz is not on CRAN.
 
 ## Versions and dependents
 
@@ -125,11 +127,14 @@ Grows with the stages; zufuzz’s design §15 (“File responsibilities”, the
   `LLVMFuzzerRunDriver`. Its callback copies each input into a `RAWSXP`
   and calls zufuzz’s `run_input()` under `R_UnwindProtect()` and
   `R_tryCatchError()`, and `abort()`s when that reports a finding, when
-  an R error escapes it, or when R unwinds out of it. E0’s internal
-  probes are still there (`zflf_driver_help`, `zflf_help_flags`,
-  `zflf_region_size`, `zflf_global_symbol`, `zflf_libfuzzer_source`). It
-  declares libFuzzer’s interface itself rather than including its
-  headers.
+  an R error escapes it, or when R unwinds out of it. With
+  `coverage_out` (E2) it also keeps the campaign’s counter sums,
+  saturating at 255, and calls zufuzz’s `coverage(hits)` before the
+  driver starts, after each input that changes them, and before aborting
+  on a finding. E0’s internal probes are still there
+  (`zflf_driver_help`, `zflf_help_flags`, `zflf_region_size`,
+  `zflf_global_symbol`, `zflf_libfuzzer_source`). It declares
+  libFuzzer’s interface itself rather than including its headers.
 - [`R/fuzz_libfuzzer.R`](https://pedrobtz.github.io/zufuzz.libfuzzer/R/fuzz_libfuzzer.R)
   is `libfuzzer_engine()`, the internal function zufuzz’s
   `fuzz(engine = "libfuzzer")` finds by name and calls with `run_input`,
@@ -247,7 +252,19 @@ Established by E0:
 - **`.zufuzz/` is relative to the working directory**, as zufuzz’s
   default artifact directory is: a campaign writes its wrapper under
   `.zufuzz/bin/`, and `-jobs` writes `fuzz-<n>.log` beside it. Tests run
-  each campaign in a directory of its own.
+  each campaign in a directory of its own. Established by E2:
+
+- **`coverage_out` is rewritten when the sums change, never from an exit
+  handler.** libFuzzer zeroes the region before each input, and ends a
+  timeout, a native crash, an OOM and an interrupt with `_Exit()`; an
+  `atexit` writer would miss every path but `-runs`. zufuzz’s design §6.
+
+- **The gate and the per-input controls are zufuzz’s `run_input()`.**
+  The bridge only returns when it returns FALSE; never re-implement them
+  here.
+
+- **`zflf_run_driver` takes three arguments**: argv, `run_input` and
+  `coverage` (a function or NULL).
 
 - **`NEWS.md`’s heading is `# zufuzz.libfuzzer 0.0.0.9000`**: R 4.6
   reads no entries under “(development version)” and `R CMD check` NOTEs
@@ -274,6 +291,19 @@ Established by E0:
   instruction, a read past a truncated mapping, a busy loop) are
   compiled once per test process with `R CMD SHLIB`; they are never part
   of the package.
+- `test-gate.R`, `test-controls.R`, `test-coverage.R` and
+  `test-minimize.R` are E2’s. Their oracle is zufuzz’s run-once over the
+  same inputs, through the fixtures’ `ZUFLF_TEST_ENGINE` (`"none"` for
+  run-once, `"auto"` for an AFL++ worker), in libFuzzer’s
+  individual-files mode (`input_files()`), which runs exactly the inputs
+  given, in order. The AFL++ half of the cross-engine test needs
+  `afl-tmin`: it runs on `R-CMD-check.yaml`’s `afl-engine` job and skips
+  elsewhere.
+- **An installed copy is current only if its R functions are the
+  namespace’s**, names, formals and bodies
+  (`installed_companion_lib()`); with `ZUFLF_TEST_INSTALL=true` the
+  helper always builds from the source tree. Names alone let
+  gctorture.yml’s cached library run E1’s bridge under E2’s tests.
 - `test-bridge.R`, `test-signals.R`, `test-reexec.R` and
   `test-wrapper.R` are E1’s; the first three skip under
   `devtools::test()` unless the installed copy is current (see
@@ -298,7 +328,9 @@ The shared workflows this package calls:
 - `R-CMD-check.yaml`: `r-cmd-check.yml`, with the Windows rows dropped
   from `runners`, `nosuggests` and `nold` in the full profile, and
   `allowed-warnings` for `compiled code` and `compilation flags used`
-  (see below).
+  (see below). A second job, `afl-engine`, runs it on one Ubuntu leg
+  with AFL++ from apt (`tools/ci/install-afl.sh`), in both profiles, for
+  `test-gate.R`’s AFL++ half.
 - `native-checks.yml`: `sanitizers.yml` (with `asan`, and
   `tools/ubsan.supp` for three null-pointer sites in the vendored
   libFuzzer), `valgrind.yml` (with `tools/valgrind.supp`: cli’s ticker
