@@ -91,3 +91,22 @@ test_that("a coverage_out that cannot be written is said, and the campaign goes 
   expect_match(res$stderr, "==zufuzz== cannot write coverage_out", fixed = TRUE)
   expect_match(res$stderr, "Running: in-2", fixed = TRUE)
 })
+
+test_that("the sums saturate at 255, as run-once's counters do", {
+  skip_without_installed_companion()
+  # The loop's site is hit as often as the first byte says, under 256 per
+  # input, so libFuzzer's per-input counter never wraps: 2 x 127 = 254,
+  # 3 x 85 = 255 and 2 x 128 = 256, which saturates.
+  loop <- function(n) as.raw(c(n, 0x6e))
+  for (case in list(
+    list(inputs = list(loop(127), loop(127)), hits = 254L),
+    list(inputs = list(loop(85), loop(85), loop(85)), hits = 255L),
+    list(inputs = list(loop(128), loop(128)), hits = 255L)
+  )) {
+    companion <- coverage_report("libfuzzer", case$inputs)
+    oracle <- coverage_report("none", case$inputs)
+    expect_identical(companion$status, 0L)
+    expect_identical(companion$report, oracle$report)
+    expect_identical(max(companion$report$sites$hits), case$hits)
+  }
+})

@@ -88,3 +88,4 @@ One row per limit the package enforces. "Straddled by" is the test of
 | Limit | Unit                          | Straddled by                                                                                                                |
 | ----- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | none  | n/a: no limit, so no unit     | n/a: E1 enforces no limit of its own; `-timeout`, `-rss_limit_mb` and `-max_len` are libFuzzer's, passed through unchanged |
+| a coverage sum saturates at 255 (E2) | hits of one site, over a campaign | tests/testthat/test-coverage.R: 254, 255 and 256 hits against run-once's report |
