@@ -53,3 +53,24 @@ jobs:
       # schedule, on a manual dispatch, and on a pull request labelled
       # `full-ci`.
       profile: auto
+
+  # The one leg with AFL++ (from apt), so test-gate.R's cross-engine
+  # fingerprint test runs its AFL++ half (afl-showmap) instead of skipping
+  # (roadmap Stage E2). One Ubuntu leg, in both profiles, as zufuzz's own
+  # afl-engine job.
+  afl-engine:
+    uses: pedrobtz/r-actions/.github/workflows/r-cmd-check.yml@v1
+    with:
+      runners: '[{"os": "ubuntu-latest", "r": "release"}]'
+      quick-runners: '[{"os": "ubuntu-latest", "r": "release"}]'
+      containers: '[]'
+      quick-containers: '[]'
+      pre-install: tools/ci/install-afl.sh
+      allowed-warnings: |
+        compiled code
+        compilation flags used
+      # AFL refuses to start where it cannot check the cpufreq governor; on
+      # a CI runner there is nothing to tune.
+      env: |
+        AFL_SKIP_CPUFREQ=1
+      profile: auto
