@@ -1,0 +1,74 @@
+#!/bin/sh
+# Writes src/Makevars from src/Makevars.in, choosing which libFuzzer the
+# shared object links (zufuzz design §13):
+#
+#   (default)                     the vendored tree, every .cpp in
+#                                 src/libfuzzer/, compiled with R's C++17
+#                                 compiler and flags
+#   ZUFUZZ_LIBFUZZER_LIB=<file>   that archive instead (an ABI-matched clang
+#                                 build, LibAFL's drop-in libFuzzer.a)
+#   ZUFUZZ_CLANG=<clang>          clang's own libclang_rt.fuzzer archive,
+#                                 found through <clang> --print-file-name
+#
+# With either override no vendored source is compiled. The archive must
+# define LLVMFuzzerRunDriver; the bridge's references pull the rest in.
+set -eu
+
+lf_objects() {
+  for f in src/libfuzzer/*.cpp; do
+    printf ' libfuzzer/%s' "$(basename "$f" .cpp).o"
+  done
+}
+
+# The names clang's runtime archive has had: per-target runtime directories
+# drop the arch suffix, the older layout keeps it, Darwin says _osx.
+clang_archive() {
+  arch=$(uname -m)
+  for name in libclang_rt.fuzzer.a "libclang_rt.fuzzer-$arch.a" \
+              libclang_rt.fuzzer_osx.a; do
+    path=$("$1" --print-file-name="$name" 2>/dev/null || true)
+    # --print-file-name echoes the name back when it finds nothing.
+    if [ -n "$path" ] && [ "$path" != "$name" ] && [ -f "$path" ]; then
+      echo "$path"
+      return 0
+    fi
+    dir=$("$1" --print-runtime-dir 2>/dev/null || true)
+    if [ -n "$dir" ] && [ -f "$dir/$name" ]; then
+      echo "$dir/$name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+LIB=""
+if [ -n "${ZUFUZZ_LIBFUZZER_LIB:-}" ]; then
+  LIB=$ZUFUZZ_LIBFUZZER_LIB
+  if [ ! -f "$LIB" ]; then
+    echo "ERROR: ZUFUZZ_LIBFUZZER_LIB=$LIB is not a file" >&2
+    exit 1
+  fi
+elif [ -n "${ZUFUZZ_CLANG:-}" ]; then
+  if ! LIB=$(clang_archive "$ZUFUZZ_CLANG"); then
+    echo "ERROR: ZUFUZZ_CLANG=$ZUFUZZ_CLANG has no libclang_rt.fuzzer archive" >&2
+    echo "  (on Debian and Ubuntu it is in libclang-rt-<version>-dev)" >&2
+    exit 1
+  fi
+fi
+
+if [ -n "$LIB" ]; then
+  echo "zufuzz.libfuzzer: linking libFuzzer from $LIB"
+  OBJS=""
+  LIBS="'$LIB'"
+  SOURCE="-DZUFUZZ_LIBFUZZER_EXTERNAL=1"
+else
+  echo "zufuzz.libfuzzer: linking the vendored libFuzzer ($(sed -n 's/^Tag: //p' src/libfuzzer/VERSION))"
+  OBJS=$(lf_objects)
+  LIBS=""
+  SOURCE=""
+fi
+
+sed -e "s|@ZUFUZZ_OBJECTS@|$OBJS|" \
+    -e "s|@ZUFUZZ_LIBS@|$LIBS|" \
+    -e "s|@ZUFUZZ_SOURCE@|$SOURCE|" \
+    src/Makevars.in > src/Makevars

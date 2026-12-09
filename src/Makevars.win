@@ -1,0 +1,10 @@
+# zufuzz.libfuzzer does not build on Windows: libFuzzer's Windows sources
+# are MSVC-only and are not vendored (zufuzz design §13). DESCRIPTION says
+# OS_type: unix, so R CMD INSTALL stops before reaching this file; it is
+# here for a build that forces past that.
+all: refuse
+
+refuse:
+	@echo "zufuzz.libfuzzer: Linux and macOS only; libFuzzer does not build here." >&2
+	@echo "On Windows, run zufuzz's engines under WSL." >&2
+	@exit 1

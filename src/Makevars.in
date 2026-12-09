@@ -1,0 +1,37 @@
+# src/Makevars is generated from this file by ../configure, which chooses
+# the libFuzzer to link: the vendored objects, or an external archive under
+# ZUFUZZ_LIBFUZZER_LIB / ZUFUZZ_CLANG. Edit this file, not that one.
+CXX_STD = CXX17
+PKG_CPPFLAGS = @ZUFUZZ_SOURCE@
+PKG_LIBS = @ZUFUZZ_LIBS@
+OBJECTS = bridge.o@ZUFUZZ_OBJECTS@
+
+# The rules below would otherwise become make's default goal.
+all: $(SHLIB)
+
+# Compiler noise from the vendored tree, silenced for that object alone,
+# after R's and the user's flags, because src/libfuzzer/ is never patched.
+# All three are GCC's (13, measured 2026-12-09); Apple clang and Ubuntu's
+# clang 18 are quiet with -Wall -pedantic.
+#
+#   FuzzerIOPosix.cpp, under _FORTIFY_SOURCE (Debian's and Ubuntu's R,
+#     Fedora's flags): RawPrint() discards write()'s result with a (void)
+#     cast, which GCC does not accept for warn_unused_result
+#     [-Wunused-result].
+#   FuzzerMutate.cpp, under _FORTIFY_SOURCE: MemMemTable::Get() (FuzzerTracePC.h), inlined, calls
+#     Word::Set(nullptr, 0), a memcpy of zero bytes from a null pointer
+#     [-Wnonnull]. Formally undefined, harmless in practice, and reached
+#     only while fuzzing with -use_memmem.
+#   FuzzerLoop.cpp, under -Wall: TryDetectingAMemoryLeak() tests
+#     !&(EF->__lsan_enable), the address of a member, which is never null
+#     [-Waddress]. An upstream slip with no effect: the same condition also
+#     tests __lsan_do_recoverable_leak_check, which LSan defines with the
+#     other two.
+libfuzzer/FuzzerIOPosix.o: libfuzzer/FuzzerIOPosix.cpp
+	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -Wno-unused-result -c libfuzzer/FuzzerIOPosix.cpp -o $@
+
+libfuzzer/FuzzerLoop.o: libfuzzer/FuzzerLoop.cpp
+	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -Wno-address -c libfuzzer/FuzzerLoop.cpp -o $@
+
+libfuzzer/FuzzerMutate.o: libfuzzer/FuzzerMutate.cpp
+	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -Wno-nonnull -c libfuzzer/FuzzerMutate.cpp -o $@
