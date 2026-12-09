@@ -82,7 +82,8 @@ write_wrapper <- function(
   writeLines(enc2utf8(lines), con, useBytes = TRUE)
   close(con)
   Sys.chmod(tmp, "0755", use_umask = FALSE)
-  if (!file.rename(tmp, path)) {
+  # Its warning is replaced by the classed error below.
+  if (!suppressWarnings(file.rename(tmp, path))) {
     unlink(tmp)
     stop(errorCondition(
       sprintf("zufuzz.libfuzzer: cannot write the re-exec wrapper %s", path),

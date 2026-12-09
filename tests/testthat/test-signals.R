@@ -79,11 +79,10 @@ for (hang in c("repeat", "busy")) {
     expect_identical(res$status, 70L)
     expect_identical(res$artifacts, name)
     expect_identical(readBin(file.path(res$artifact_dir, name), "raw", 64L), zf)
-    expect_match(
-      res$stderr,
-      "ERROR: libFuzzer: timeout after 2 seconds",
-      fixed = TRUE
-    )
+    # The alarm fires every timeout/2 + 1 seconds, so the report says when
+    # it noticed, 2 seconds or more after the input started.
+    expect_match(res$stderr, "ERROR: libFuzzer: timeout after [0-9]+ seconds")
+    expect_match(res$stderr, "and the timeout value is 2 ", fixed = TRUE)
   })
 }
 

@@ -25,6 +25,7 @@ Depends:
     zufuzz
 Suggests:
     digest,
+    jsonlite,
     processx,
     testthat (>= 3.0.0),
     withr

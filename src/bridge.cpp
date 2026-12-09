@@ -278,10 +278,8 @@ struct zflf_input {
 };
 
 // Set by zflf_on_error(): an R error escaped run_input() itself, as from
-// before_each or a failure in zufuzz's own reporting. The message is copied
-// out of R, since nothing R allocated may be used once the bridge aborts.
+// before_each or a failure in zufuzz's own reporting.
 bool zflf_escaped = false;
-char zflf_message[4096];
 
 SEXP zflf_eval_input(void *p) {
     zflf_input *in = (zflf_input *) p;
@@ -296,23 +294,32 @@ SEXP zflf_eval_input(void *p) {
     return out;
 }
 
+// The diagnostic is written here, while the condition is still reachable
+// from R's handler stack, and in full: nothing is copied or cut. Only
+// fields read without evaluating anything, so the handler cannot itself
+// raise an error.
 SEXP zflf_on_error(SEXP cond, void *) {
     zflf_escaped = true;
-    snprintf(zflf_message, sizeof zflf_message, "%s", "(no message)");
+    const char *message = "(no message)";
     if (TYPEOF(cond) == VECSXP) {
         SEXP names = Rf_getAttrib(cond, R_NamesSymbol);
-        for (R_xlen_t i = 0; i < XLENGTH(cond) && names != R_NilValue; i++) {
+        for (R_xlen_t i = 0; TYPEOF(names) == STRSXP && i < XLENGTH(cond) &&
+                             i < XLENGTH(names);
+             i++) {
             if (strcmp(CHAR(STRING_ELT(names, i)), "message") == 0) {
                 SEXP msg = VECTOR_ELT(cond, i);
                 if (TYPEOF(msg) == STRSXP && XLENGTH(msg) > 0 &&
                     STRING_ELT(msg, 0) != NA_STRING) {
-                    snprintf(zflf_message, sizeof zflf_message, "%s",
-                             CHAR(STRING_ELT(msg, 0)));
+                    message = CHAR(STRING_ELT(msg, 0));
                 }
                 break;
             }
         }
     }
+    REprintf("==zufuzz== Uncaught R error\n  message:     %s\n"
+             "  (raised outside the target, by fuzz()'s own code or "
+             "before_each)\n",
+             message);
     return R_NilValue;
 }
 
@@ -348,10 +355,6 @@ int zflf_callback(const uint8_t *data, size_t size) {
     SEXP out = R_UnwindProtect(zflf_guarded_input, &in, zflf_on_unwind,
                                nullptr, zflf_cont);
     if (zflf_escaped) {
-        REprintf("==zufuzz== Uncaught R error\n  message:     %s\n"
-                 "  (raised outside the target, by fuzz()'s own code or "
-                 "before_each)\n",
-                 zflf_message);
         zflf_abort();
     }
     // run_input() returns TRUE once it has reported a finding and written

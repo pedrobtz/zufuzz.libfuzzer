@@ -36,12 +36,50 @@ installed_companion_lib <- function(
   NA_character_
 }
 
+# The library the children load this package from: a current installed
+# copy, or, with ZUFLF_TEST_INSTALL=true, one built from the source tree
+# into a temporary library once per test process. The second is for CI jobs
+# that test the source tree without installing it (gctorture.yml's
+# testthat::test_local()), where every campaign test would otherwise skip.
+companion_lib <- local({
+  built <- NULL
+  function() {
+    found <- installed_companion_lib()
+    if (!is.na(found)) {
+      return(found)
+    }
+    if (!is.null(built)) {
+      return(built)
+    }
+    if (!identical(Sys.getenv("ZUFLF_TEST_INSTALL"), "true")) {
+      return(NA_character_)
+    }
+    src <- normalizePath(testthat::test_path("..", ".."), mustWork = TRUE)
+    if (!file.exists(file.path(src, "DESCRIPTION"))) {
+      return(NA_character_)
+    }
+    lib <- tempfile("zflf-lib-")
+    dir.create(lib)
+    res <- processx::run(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "INSTALL", "--no-test-load", "-l", lib, src),
+      error_on_status = FALSE,
+      timeout = 1800
+    )
+    if (res$status != 0L) {
+      stop("cannot install zufuzz.libfuzzer for the tests:\n", res$stderr)
+    }
+    built <<- lib
+    lib
+  }
+})
+
 skip_without_installed_companion <- function() {
-  testthat::skip_on_os("windows")
-  if (is.na(installed_companion_lib())) {
+  if (is.na(companion_lib())) {
     testthat::skip(paste(
       "zufuzz.libfuzzer is not installed, or the installed copy is older",
-      "than the code under test; the campaign runs in a child process"
+      "than the code under test; the campaign runs in a child process.",
+      "R CMD INSTALL . first, or set ZUFLF_TEST_INSTALL=true"
     ))
   }
 }
@@ -91,7 +129,11 @@ harness_env <- function(env = character(), torture = FALSE) {
     "__AFL_SHM_ID"
   )
   out <- base[setdiff(names(base), drop)]
-  out[["ZUFLF_TEST_LIBS"]] <- paste(.libPaths(), collapse = .Platform$path.sep)
+  lib <- companion_lib()
+  out[["ZUFLF_TEST_LIBS"]] <- paste(
+    unique(c(if (!is.na(lib)) lib, .libPaths())),
+    collapse = .Platform$path.sep
+  )
   out[["ZUFLF_TEST_PRELUDE"]] <- fixture("prelude.R")
   step <- if (torture) current_gctorture_step() else 0L
   if (step > 0L) {

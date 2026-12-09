@@ -71,8 +71,45 @@ test_that("a wrapper that cannot be written is refused by class", {
   writeLines("not a directory", blocker)
   expect_error(
     write_wrapper(file.path(blocker, "bin", "w.sh"), "/h.R"),
+    "cannot create",
     class = "zufuzz_libfuzzer_error"
   )
+  # The wrapper's own path taken by a directory that is not empty: the
+  # rename fails, and the temporary file is removed.
+  taken <- file.path(dir, "taken.sh")
+  dir.create(taken)
+  writeLines("x", file.path(taken, "inside"))
+  expect_error(
+    write_wrapper(taken, "/h.R"),
+    "cannot write the re-exec wrapper",
+    class = "zufuzz_libfuzzer_error"
+  )
+  expect_identical(
+    sort(list.files(dir, all.files = TRUE, no.. = TRUE)),
+    c("file", "taken.sh")
+  )
+})
+
+test_that("the wrapper's text does not depend on the locale", {
+  dir <- withr::local_tempdir()
+  harness <- file.path(dir, "härness 1234567890.R")
+  written <- vapply(
+    c("C", "en_US.UTF-8"),
+    function(loc) {
+      path <- file.path(dir, paste0(make.names(loc), ".sh"))
+      withr::with_locale(
+        c(LC_CTYPE = loc, LC_COLLATE = loc),
+        withr::with_options(
+          list(OutDec = ",", scipen = -5, digits = 3),
+          write_wrapper(path, harness)
+        )
+      )
+      rawToChar(readBin(path, "raw", 1e4))
+    },
+    character(1)
+  )
+  expect_identical(written[[1L]], written[[2L]])
+  expect_match(written[[1L]], enc2utf8(harness), fixed = TRUE, useBytes = TRUE)
 })
 
 test_that("shell_quote() makes one shell word of anything", {

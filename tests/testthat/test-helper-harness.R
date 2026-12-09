@@ -1,0 +1,50 @@
+# The helpers that decide whether a campaign test runs, and what it reads.
+# A helper that wrongly skipped would turn every campaign test green.
+
+test_that("campaign tests run, rather than skip, on CI", {
+  skip_if_not(
+    identical(Sys.getenv("CI"), "true"),
+    "only CI promises an installed or installable copy"
+  )
+  expect_false(is.na(companion_lib()))
+})
+
+test_that("an installed copy missing a function of the namespace is not current", {
+  lib <- withr::local_tempdir()
+  dir.create(file.path(lib, "zufuzz.libfuzzer", "R"), recursive = TRUE)
+  index <- file.path(lib, "zufuzz.libfuzzer", "R", "zufuzz.libfuzzer.rdx")
+  ns <- asNamespace("zufuzz.libfuzzer")
+  fns <- Filter(
+    function(nm) is.function(get(nm, envir = ns)),
+    ls(ns, all.names = TRUE)
+  )
+  vars <- stats::setNames(vector("list", length(fns)), fns)
+  saveRDS(list(variables = vars), index)
+  expect_identical(installed_companion_lib(lib), lib)
+  saveRDS(list(variables = vars[-1L]), index)
+  expect_identical(installed_companion_lib(lib), NA_character_)
+  expect_identical(
+    installed_companion_lib(withr::local_tempdir()),
+    NA_character_
+  )
+})
+
+test_that("log_line() and campaign_result() read what a campaign left", {
+  wd <- withr::local_tempdir()
+  dir <- file.path(wd, ".zufuzz", "artifacts")
+  dir.create(dir, recursive = TRUE)
+  for (f in c(
+    "crash-ab12",
+    "crash-ab12.json",
+    "timeout-00ff",
+    "oom-1",
+    "other",
+    "fuzz-0.log"
+  )) {
+    writeLines("x", file.path(dir, f))
+  }
+  res <- campaign_result(77L, "a\nINFO: x 1\nINFO: x 2\n", wd)
+  expect_identical(res$artifacts, c("crash-ab12", "oom-1", "timeout-00ff"))
+  expect_identical(log_line(res$stderr, "^INFO: x"), "INFO: x 1")
+  expect_identical(log_line(res$stderr, "^nothing"), NA_character_)
+})
