@@ -2,8 +2,6 @@
 # processes (a campaign ends its process). Each fixture's findings are
 # known in advance, so the oracle is the fixture's own input and its SHA-1.
 
-zf <- charToRaw("zf")
-
 test_that("an escaped R error is crash-<sha1> of the input, with the diagnostic", {
   skip_without_installed_companion()
   res <- run_harness(

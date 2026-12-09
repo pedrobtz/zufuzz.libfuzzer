@@ -234,6 +234,11 @@ Established by E1:
   process's library paths and, when the test process runs under
   gctorture, the same step for the campaign; tests whose budget a slowed
   input would break (the hangs, the re-exec runs) do not pass it on.
+- Under a sanitizer job, `harness_env(wd = )` moves UBSan's `log_path`
+  into the campaign's directory: libFuzzer prints each crash's stack
+  through the sanitizer runtime, so the fixtures' expected crashes would
+  otherwise read as reports. `run_harness()` fails on any `runtime error:`
+  in that directory, so the children are still checked.
 - The native fixtures (`fixtures/native.c`: NULL dereference, undefined
   instruction, a read past a truncated mapping, a busy loop) are compiled
   once per test process with `R CMD SHLIB`; they are never part of the

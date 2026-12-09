@@ -23,12 +23,13 @@
 # workers) by scanning every process with ps::ps_find_tree(). ps 1.9.3's
 # psll_handle() mallocs a handle per process scanned and frees it from an
 # external pointer's finalizer; memcheck reports about a thousand of them
-# definitely lost at exit (seen on PR #16, at a8db542 and 6bc9ca9). The
-# stack runs through ps.so, not zufuzz.libfuzzer.so.
+# definitely lost at exit, or a few possibly lost (seen on PR #16, at
+# a8db542, 6bc9ca9 and 9f0d2f3). The stack runs through ps.so, not
+# zufuzz.libfuzzer.so.
 {
    ps-find-if-env-handle
    Memcheck:Leak
-   match-leak-kinds: definite
+   match-leak-kinds: definite,possible
    fun:malloc
    fun:psll_handle
    fun:ps__find_if_env

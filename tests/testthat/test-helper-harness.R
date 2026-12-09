@@ -49,6 +49,42 @@ test_that("log_line() and campaign_result() read what a campaign left", {
   expect_identical(log_line(res$stderr, "^nothing"), NA_character_)
 })
 
+test_that("a campaign's UBSan reports go under its directory and are read back", {
+  wd <- withr::local_tempdir()
+  withr::local_envvar(
+    UBSAN_OPTIONS = "print_stacktrace=1:log_path=/elsewhere/ubsan:x=1"
+  )
+  env <- harness_env(wd = wd)
+  expect_identical(
+    env[["UBSAN_OPTIONS"]],
+    paste0(
+      "print_stacktrace=1:log_path=",
+      file.path(wd, ".ubsan", "ubsan"),
+      ":x=1"
+    )
+  )
+  # Without a directory, the job's own log_path stays.
+  expect_identical(
+    harness_env()[["UBSAN_OPTIONS"]],
+    "print_stacktrace=1:log_path=/elsewhere/ubsan:x=1"
+  )
+  # libFuzzer's stack trace of an expected crash is no finding; a runtime
+  # error is.
+  writeLines(
+    "    #0 0x1 in fuzzer::PrintStackTrace()",
+    file.path(wd, ".ubsan", "ubsan.1")
+  )
+  expect_identical(campaign_result(77L, "", wd)$ubsan, character())
+  writeLines(
+    c("a.c:1:2: runtime error: load of null pointer", "    #0 0x1 in f"),
+    file.path(wd, ".ubsan", "ubsan.2")
+  )
+  expect_identical(
+    campaign_result(77L, "", wd)$ubsan,
+    "a.c:1:2: runtime error: load of null pointer"
+  )
+})
+
 test_that("startup_handlers() sees R's own handlers, and R_NO_SEGV_HANDLER", {
   skip_on_os("windows")
   # R always takes SIGINT, SIGUSR1 and SIGUSR2, and SIGSEGV, SIGILL and

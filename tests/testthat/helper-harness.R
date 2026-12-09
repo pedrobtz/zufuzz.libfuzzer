@@ -7,6 +7,22 @@
 # must be the code under test: under R CMD check it is; under
 # devtools::test() these tests skip unless an installed copy is current.
 
+# The input every fixture fails on, and the signals the bridge resets, in
+# its order. Here rather than at the top of a test file, so that
+# devtools::test(shuffle = TRUE) cannot run a test before them.
+zf <- charToRaw("zf")
+all_six <- "SIGSEGV SIGILL SIGBUS SIGINT SIGUSR1 SIGUSR2"
+
+# Where zufuzz names the re-exec wrapper of `harness` run in `wd`.
+expected_wrapper <- function(wd, harness) {
+  file.path(
+    wd,
+    ".zufuzz",
+    "bin",
+    paste0(sha1_of(charToRaw(enc2utf8(fixture(harness)))), ".sh")
+  )
+}
+
 fixture <- function(name) {
   normalizePath(testthat::test_path("fixtures", name), mustWork = TRUE)
 }
@@ -155,7 +171,13 @@ startup_handlers <- local({
 
 # The environment of a child: this one's, less anything that would change
 # what the campaign does, plus the test settings the fixtures read.
-harness_env <- function(env = character(), torture = FALSE) {
+#
+# With `wd`, a UBSAN_OPTIONS log_path (the sanitizer jobs set one) moves
+# under `wd`/.ubsan: libFuzzer prints the stack of every crash and timeout
+# through the sanitizer runtime when there is one, so the fixtures' expected
+# findings would land beside real reports. campaign_result() reads the
+# reports back, and run_harness() fails on any "runtime error:" in them.
+harness_env <- function(env = character(), torture = FALSE, wd = NULL) {
   base <- Sys.getenv()
   drop <- c(
     "R_NO_SEGV_HANDLER",
@@ -174,6 +196,16 @@ harness_env <- function(env = character(), torture = FALSE) {
   step <- if (torture) current_gctorture_step() else 0L
   if (step > 0L) {
     out[["ZUFLF_TEST_GCTORTURE"]] <- as.character(step)
+  }
+  ubsan <- if ("UBSAN_OPTIONS" %in% names(out)) out[["UBSAN_OPTIONS"]]
+  if (!is.null(wd) && !is.null(ubsan) && grepl("log_path=", ubsan)) {
+    dir.create(file.path(wd, ".ubsan"), showWarnings = FALSE)
+    opts <- strsplit(ubsan, ":", fixed = TRUE)[[1L]]
+    opts[startsWith(opts, "log_path=")] <- paste0(
+      "log_path=",
+      file.path(wd, ".ubsan", "ubsan")
+    )
+    out[["UBSAN_OPTIONS"]] <- paste(opts, collapse = ":")
   }
   for (nm in names(env)) {
     out[[nm]] <- env[[nm]]
@@ -205,18 +237,25 @@ run_harness <- function(
   res <- processx::run(
     file.path(R.home("bin"), "Rscript"),
     c("--vanilla", fixture(harness), if (corpus) "corpus", args),
-    env = harness_env(env, torture = torture),
+    env = harness_env(env, torture = torture, wd = wd),
     wd = wd,
     error_on_status = FALSE,
     timeout = timeout,
     cleanup_tree = TRUE
   )
-  campaign_result(res$status, res$stderr, wd)
+  out <- campaign_result(res$status, res$stderr, wd)
+  testthat::expect_identical(out$ubsan, character(), label = "UBSan reports")
+  out
 }
 
 campaign_result <- function(status, stderr, wd) {
   dir <- file.path(wd, ".zufuzz", "artifacts")
+  reports <- list.files(file.path(wd, ".ubsan"), full.names = TRUE)
+  ubsan <- unlist(lapply(reports, function(f) {
+    grep("runtime error:", readLines(f, warn = FALSE), value = TRUE)
+  }))
   list(
+    ubsan = as.character(ubsan),
     status = status,
     stderr = stderr,
     wd = wd,

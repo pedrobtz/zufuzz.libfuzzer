@@ -3,16 +3,6 @@
 # interrupts"). The oracle is libFuzzer's own log, naming the wrapper as
 # the command it ran, and the artifacts the re-executed harnesses left.
 
-# The wrapper zufuzz names for a harness: .zufuzz/bin/<sha1 of its path>.sh.
-expected_wrapper <- function(wd, harness) {
-  file.path(
-    wd,
-    ".zufuzz",
-    "bin",
-    paste0(sha1_of(charToRaw(enc2utf8(fixture(harness)))), ".sh")
-  )
-}
-
 test_that("-fork with -ignore_crashes keeps going and collects several crashes", {
   skip_without_installed_companion()
   wd <- campaign_dir(list(charToRaw(strrep("a", 64L))))

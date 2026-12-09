@@ -3,9 +3,6 @@
 # Each runs in a child; the oracle is the artifact libFuzzer leaves and
 # its exit status.
 
-zf <- charToRaw("zf")
-all_six <- "SIGSEGV SIGILL SIGBUS SIGINT SIGUSR1 SIGUSR2"
-
 for (signal in c("null", "ill", "bus")) {
   for (no_segv in c(TRUE, FALSE)) {
     test_that(
@@ -96,7 +93,7 @@ test_that("SIGINT stops the campaign cleanly", {
   p <- processx::process$new(
     file.path(R.home("bin"), "Rscript"),
     c("--vanilla", fixture("harness-pass.R"), "corpus", "-max_total_time=120"),
-    env = harness_env(),
+    env = harness_env(wd = wd),
     wd = wd,
     stderr = err,
     cleanup_tree = TRUE
