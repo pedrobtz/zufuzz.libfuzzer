@@ -36,7 +36,7 @@ These come from zufuzz's roadmap and hold for every stage:
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
 | E0 | [Foundation with vendored libFuzzer](#stage-e0--foundation-with-vendored-libfuzzer) | full | [#2](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2) | [#15](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/15) | 2026-12-09 |
-| E1 | [Bridge: driver, artifacts, signals, unwind](#stage-e1--bridge-driver-artifacts-signals-unwind) | full | [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3) | | |
+| E1 | [Bridge: driver, artifacts, signals, unwind](#stage-e1--bridge-driver-artifacts-signals-unwind) | full | [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3) | [#16](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/16) | 2026-12-09 |
 | E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | | |
 | A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | | |
 | E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | | |
@@ -209,6 +209,30 @@ is a libFuzzer campaign whose findings land as libFuzzer artifacts.
 
 **Design.** zufuzz [§4 In-process][d4], [§4 Signals][d4sig],
 [§4 Timeouts, memory, interrupts][d4time], [§4 Unguided baseline][d4base].
+
+**Done (2026-12-09).** Every **Tests.** line is a test in the file it
+names, plus `test-wrapper.R` for the wrapper's quoting; `-fork` and `-jobs`
+re-execute, so no claim is dropped. Deviations, each with its reason in
+[design.md](design.md), "Decisions taken in this repository":
+
+- The dispatch from `fuzz(engine = "libfuzzer")` did not exist in zufuzz;
+  it is pedrobtz/zufuzz#104, which this stage's pull request needs merged
+  before its CI can install a zufuzz that reaches the companion.
+- The `SIGILL` fixture is an undefined instruction (`ud2` on x86-64,
+  `udf #0` on arm64), not `__builtin_trap()`, which is `brk` on arm64 and
+  raises `SIGTRAP`. The `SIGBUS` fixture reads a page of a mapping past the
+  end of its truncated file, not a misaligned address: x86-64 and arm64
+  both allow misaligned ordinary loads.
+- The `-fork` test runs without `-seed` (every forked job would get the
+  same one) and with a dictionary, and asserts three or more distinct
+  crashes rather than a fixed set.
+- The roadmap's "seen failing" for the hang fixtures and the `quit()`
+  harness was shown by changing the fixture (no hang; returning instead of
+  quitting): the behaviour they pin is libFuzzer's, with nothing in the
+  bridge to break but the signal reset, which the crash and `SIGINT` tests
+  already show.
+- `gctorture.yml` takes a `step` input on dispatch, so the step-20 run the
+  exit criteria ask for can be dispatched.
 
 ## Stage E2 — In-process sidecars, fingerprint gate, per-input controls
 

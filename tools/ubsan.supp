@@ -1,0 +1,18 @@
+# UBSan suppressions for native-checks.yml's sanitizer jobs: the vendored
+# libFuzzer's own undefined behaviour, which src/libfuzzer/ never patches
+# (CLAUDE.md, Vendored native code) and compiler-rt never builds with a
+# sanitizer. Each was seen on PR #16 once E1 ran the driver; each is a
+# null pointer with a length of zero, harmless in practice.
+
+# FixedWord::Set() (FuzzerDictionary.h:32) copies a zero-length word from
+# a null pointer, memcpy(Data, nullptr, 0).
+nonnull-attribute:FuzzerDictionary.h
+
+# WriteToFile() (FuzzerIO.cpp:84) writes an empty unit, fwrite(nullptr,
+# 1, 0, ...).
+nonnull-attribute:FuzzerIO.cpp
+
+# ForEachNonZeroByte() (FuzzerTracePC.h:196) steps over the extra-counters
+# section, which is (nullptr, nullptr) when no object defines one: P + 8
+# on a null P, compared with a null End.
+pointer-overflow:FuzzerTracePC.h

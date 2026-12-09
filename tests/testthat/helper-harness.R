@@ -1,0 +1,305 @@
+# Running harness fixtures in child processes.
+#
+# A campaign ends its process (design §3, "When fuzz() returns"), so every
+# test that starts one runs it in a child, through processx, and reads what
+# it left: the exit status, stderr, and the artifact directory. The child
+# loads zufuzz and this package from the library, so the installed copy
+# must be the code under test: under R CMD check it is; under
+# devtools::test() these tests skip unless an installed copy is current.
+
+# The input every fixture fails on, and the signals the bridge resets, in
+# its order. Here rather than at the top of a test file, so that
+# devtools::test(shuffle = TRUE) cannot run a test before them.
+zf <- charToRaw("zf")
+all_six <- "SIGSEGV SIGILL SIGBUS SIGINT SIGUSR1 SIGUSR2"
+
+# Where zufuzz names the re-exec wrapper of `harness` run in `wd`.
+expected_wrapper <- function(wd, harness) {
+  file.path(
+    wd,
+    ".zufuzz",
+    "bin",
+    paste0(sha1_of(charToRaw(enc2utf8(fixture(harness)))), ".sh")
+  )
+}
+
+fixture <- function(name) {
+  normalizePath(testthat::test_path("fixtures", name), mustWork = TRUE)
+}
+
+sha1_of <- function(bytes) {
+  digest::digest(bytes, algo = "sha1", serialize = FALSE)
+}
+
+# The library holding an installed copy of this package that has every R
+# function the namespace under test has, or NA.
+installed_companion_lib <- function(
+  libs = .libPaths(),
+  ns = asNamespace("zufuzz.libfuzzer")
+) {
+  for (lib in libs) {
+    index <- file.path(lib, "zufuzz.libfuzzer", "R", "zufuzz.libfuzzer.rdx")
+    if (!file.exists(index)) {
+      next
+    }
+    installed <- names(readRDS(index)$variables)
+    loaded <- Filter(
+      function(nm) is.function(get(nm, envir = ns)),
+      ls(ns, all.names = TRUE)
+    )
+    return(if (all(loaded %in% installed)) lib else NA_character_)
+  }
+  NA_character_
+}
+
+# The library the children load this package from: a current installed
+# copy, or, with ZUFLF_TEST_INSTALL=true, one built from the source tree
+# into a temporary library once per test process. The second is for CI jobs
+# that test the source tree without installing it (gctorture.yml's
+# testthat::test_local()), where every campaign test would otherwise skip.
+companion_lib <- local({
+  built <- NULL
+  function() {
+    found <- installed_companion_lib()
+    if (!is.na(found)) {
+      return(found)
+    }
+    if (!is.null(built)) {
+      return(built)
+    }
+    if (!identical(Sys.getenv("ZUFLF_TEST_INSTALL"), "true")) {
+      return(NA_character_)
+    }
+    src <- normalizePath(testthat::test_path("..", ".."), mustWork = TRUE)
+    if (!file.exists(file.path(src, "DESCRIPTION"))) {
+      return(NA_character_)
+    }
+    lib <- tempfile("zflf-lib-")
+    dir.create(lib)
+    res <- processx::run(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "INSTALL", "--no-test-load", "-l", lib, src),
+      error_on_status = FALSE,
+      timeout = 1800
+    )
+    if (res$status != 0L) {
+      stop("cannot install zufuzz.libfuzzer for the tests:\n", res$stderr)
+    }
+    built <<- lib
+    lib
+  }
+})
+
+skip_without_installed_companion <- function() {
+  if (is.na(companion_lib())) {
+    testthat::skip(paste(
+      "zufuzz.libfuzzer is not installed, or the installed copy is older",
+      "than the code under test; the campaign runs in a child process.",
+      "R CMD INSTALL . first, or set ZUFLF_TEST_INSTALL=true"
+    ))
+  }
+}
+
+# The gctorture step the test process runs under, 0 when it does not.
+current_gctorture_step <- function() {
+  step <- gctorture2(0)
+  gctorture2(step)
+  step
+}
+
+# The native fixture library (fixtures/native.c), compiled once per test
+# process with R CMD SHLIB.
+native_fixture_lib <- local({
+  built <- NULL
+  function() {
+    if (!is.null(built) && file.exists(built)) {
+      return(built)
+    }
+    dir <- tempfile("zflf-native-")
+    dir.create(dir)
+    file.copy(fixture("native.c"), dir)
+    res <- processx::run(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "SHLIB", "native.c"),
+      wd = dir,
+      error_on_status = FALSE
+    )
+    lib <- file.path(dir, paste0("native", .Platform$dynlib.ext))
+    if (res$status != 0L || !file.exists(lib)) {
+      stop("cannot build the native fixtures:\n", res$stdout, res$stderr)
+    }
+    built <<- lib
+    lib
+  }
+})
+
+# The signals among the six the bridge resets that a fresh R has a handler
+# for, with or without R_NO_SEGV_HANDLER at startup, as one string in the
+# bridge's order ("none" when there are none): R's own, and any a sanitizer
+# runtime installed (ASan and UBSan take SIGSEGV and SIGBUS). Read with
+# sigaction() by the native fixture in a child of its own, apart from the
+# bridge, so it is the oracle for the bridge's "had a handler" report.
+startup_handlers <- local({
+  cache <- list()
+  function(no_segv) {
+    key <- if (no_segv) "without" else "with"
+    if (!is.null(cache[[key]])) {
+      return(cache[[key]])
+    }
+    env <- harness_env()
+    if (no_segv) {
+      env[["R_NO_SEGV_HANDLER"]] <- "1"
+    }
+    code <- sprintf(
+      "dyn.load(%s); cat(.Call('zflf_fx_handlers'), sep = ' ')",
+      deparse(native_fixture_lib())
+    )
+    res <- processx::run(
+      file.path(R.home("bin"), "Rscript"),
+      c("--vanilla", "-e", code),
+      env = env,
+      timeout = 120
+    )
+    out <- trimws(res$stdout)
+    if (!nzchar(out)) {
+      out <- "none"
+    }
+    cache[[key]] <<- out
+    out
+  }
+})
+
+# The environment of a child: this one's, less anything that would change
+# what the campaign does, plus the test settings the fixtures read.
+#
+# With `wd`, a UBSAN_OPTIONS log_path (the sanitizer jobs set one) moves
+# under `wd`/.ubsan: libFuzzer prints the stack of every crash and timeout
+# through the sanitizer runtime when there is one, so the fixtures' expected
+# findings would land beside real reports. campaign_result() reads the
+# reports back, and run_harness() fails on any "runtime error:" in them.
+harness_env <- function(env = character(), torture = FALSE, wd = NULL) {
+  base <- Sys.getenv()
+  drop <- c(
+    "R_NO_SEGV_HANDLER",
+    "ZUFUZZ_ARTIFACT_DIR",
+    "ZUFUZZ_EXPECT_FINGERPRINT",
+    "ZUFUZZ_NO_INSTRUMENT",
+    "__AFL_SHM_ID"
+  )
+  out <- base[setdiff(names(base), drop)]
+  lib <- companion_lib()
+  out[["ZUFLF_TEST_LIBS"]] <- paste(
+    unique(c(if (!is.na(lib)) lib, .libPaths())),
+    collapse = .Platform$path.sep
+  )
+  out[["ZUFLF_TEST_PRELUDE"]] <- fixture("prelude.R")
+  step <- if (torture) current_gctorture_step() else 0L
+  if (step > 0L) {
+    out[["ZUFLF_TEST_GCTORTURE"]] <- as.character(step)
+  }
+  ubsan <- if ("UBSAN_OPTIONS" %in% names(out)) out[["UBSAN_OPTIONS"]]
+  if (!is.null(wd) && !is.null(ubsan) && grepl("log_path=", ubsan)) {
+    dir.create(file.path(wd, ".ubsan"), showWarnings = FALSE)
+    opts <- strsplit(ubsan, ":", fixed = TRUE)[[1L]]
+    opts[startsWith(opts, "log_path=")] <- paste0(
+      "log_path=",
+      file.path(wd, ".ubsan", "ubsan")
+    )
+    out[["UBSAN_OPTIONS"]] <- paste(opts, collapse = ":")
+  }
+  for (nm in names(env)) {
+    out[[nm]] <- env[[nm]]
+  }
+  out
+}
+
+# A directory to run a campaign in, with a corpus of the given inputs.
+campaign_dir <- function(seeds = list()) {
+  wd <- tempfile("zflf-campaign-")
+  dir.create(file.path(wd, "corpus"), recursive = TRUE)
+  for (i in seq_along(seeds)) {
+    writeBin(seeds[[i]], file.path(wd, "corpus", sprintf("seed-%d", i)))
+  }
+  normalizePath(wd)
+}
+
+# Runs `Rscript --vanilla <harness> corpus <args>` in `wd` and returns what
+# it left. Artifacts go to .zufuzz/artifacts under `wd`, zufuzz's default.
+run_harness <- function(
+  harness,
+  args = character(),
+  env = character(),
+  wd = campaign_dir(),
+  corpus = TRUE,
+  torture = FALSE,
+  timeout = 300
+) {
+  res <- processx::run(
+    file.path(R.home("bin"), "Rscript"),
+    c("--vanilla", fixture(harness), if (corpus) "corpus", args),
+    env = harness_env(env, torture = torture, wd = wd),
+    wd = wd,
+    error_on_status = FALSE,
+    timeout = timeout,
+    cleanup_tree = TRUE
+  )
+  out <- campaign_result(res$status, res$stderr, wd)
+  testthat::expect_identical(out$ubsan, character(), label = "UBSan reports")
+  out
+}
+
+campaign_result <- function(status, stderr, wd) {
+  dir <- file.path(wd, ".zufuzz", "artifacts")
+  reports <- list.files(file.path(wd, ".ubsan"), full.names = TRUE)
+  ubsan <- unlist(lapply(reports, function(f) {
+    grep("runtime error:", readLines(f, warn = FALSE), value = TRUE)
+  }))
+  list(
+    ubsan = as.character(ubsan),
+    status = status,
+    stderr = stderr,
+    wd = wd,
+    artifact_dir = dir,
+    artifacts = sort(list.files(
+      dir,
+      pattern = "^(crash|timeout|oom)-[0-9a-f]+$"
+    ))
+  )
+}
+
+# The first line of `text` matching `pattern`, or NA.
+log_line <- function(text, pattern) {
+  lines <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+  hit <- grep(pattern, lines, value = TRUE)
+  if (length(hit)) hit[[1L]] else NA_character_
+}
+
+# Calls zflf_run_driver once per entry of `calls`, each the argument list
+# as R source with `f` a function of one argument, in a child process, and
+# returns one line per call: "value: <result>" or "error: <message>".
+run_driver_calls <- function(calls) {
+  code <- c(
+    "source(Sys.getenv('ZUFLF_TEST_PRELUDE'))",
+    "run <- zufuzz.libfuzzer:::native('zflf_run_driver')",
+    "f <- function(bytes) FALSE",
+    sprintf(
+      paste0(
+        "tryCatch(cat('value:', .Call(run, %s), '\\n', file = '@out@', ",
+        "append = TRUE), error = function(e) cat('error:', ",
+        "conditionMessage(e), '\\n', file = '@out@', append = TRUE))"
+      ),
+      calls
+    )
+  )
+  out <- tempfile("zflf-calls-")
+  code <- gsub("@out@", out, code, fixed = TRUE)
+  res <- processx::run(
+    file.path(R.home("bin"), "Rscript"),
+    c("--vanilla", "-e", paste(code, collapse = "\n")),
+    env = harness_env(),
+    error_on_status = FALSE,
+    timeout = 120
+  )
+  lines <- if (file.exists(out)) trimws(readLines(out, warn = FALSE))
+  list(status = res$status, lines = lines, stderr = res$stderr)
+}
