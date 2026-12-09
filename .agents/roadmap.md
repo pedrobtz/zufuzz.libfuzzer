@@ -37,7 +37,7 @@ These come from zufuzz's roadmap and hold for every stage:
 | --- | --- | --- | --- | --- | --- |
 | E0 | [Foundation with vendored libFuzzer](#stage-e0--foundation-with-vendored-libfuzzer) | full | [#2](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2) | [#15](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/15) | 2026-12-09 |
 | E1 | [Bridge: driver, artifacts, signals, unwind](#stage-e1--bridge-driver-artifacts-signals-unwind) | full | [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3) | [#16](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/16) | 2026-12-09 |
-| E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | | 2026-12-09 |
+| E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | [#18](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/18) | 2026-12-09 |
 | A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | | |
 | E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | | |
 | E4 | [Assurance](#stage-e4--assurance) | quick | [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7) | | |
