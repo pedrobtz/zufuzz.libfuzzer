@@ -5,6 +5,7 @@
 #include <R.h>
 #include <Rinternals.h>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
@@ -111,4 +112,18 @@ SEXP zflf_fx_handlers(void) {
     }
     UNPROTECT(1);
     return out;
+}
+
+/* Whether this process already has a sanitizer runtime: ASan's or UBSan's
+ * entry points resolve from the global scope. Gate A preloads ASan into a
+ * plain R only; into an R built with a sanitizer (the sanitizer jobs) it
+ * would be a second runtime. */
+SEXP zflf_fx_sanitized(void) {
+    static const char *syms[] = {"__asan_init", "__ubsan_handle_add_overflow",
+                                 "__tsan_init", "__msan_init"};
+    int found = 0;
+    for (int i = 0; i < 4; i++) {
+        found = found || dlsym(RTLD_DEFAULT, syms[i]) != NULL;
+    }
+    return Rf_ScalarLogical(found);
 }

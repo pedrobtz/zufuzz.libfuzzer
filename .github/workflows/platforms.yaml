@@ -1,0 +1,37 @@
+# The package's own per-OS checks, one job per OS (r-actions
+# platforms.yml): tools/ci/platform.sh, Gate A's evidence. Every E1-E2
+# fixture's outcome against plain Linux's on macOS (Apple clang) and on
+# Ubuntu with an ASan runtime preloaded; in the full profile, the memory of
+# a campaign's parent over 10 000 escaped errors (1 000 on macOS outside a
+# dispatch). No Windows job: the package is OS_type: unix.
+on:
+  # No `push:`: a pull request already checks its merge with main.
+  # `labeled`/`unlabeled` so that a CI label reruns it.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The full set runs weekly and on demand:
+  # `gh workflow run platforms.yaml --ref main`.
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+name: platforms
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  platforms:
+    uses: pedrobtz/r-actions/.github/workflows/platforms.yml@v1
+    with:
+      os: '["macos-latest", "ubuntu-latest"]'
+      # The script installs the package and runs its tests.
+      r-dependencies: true
+      # The memory run: about 0.6 s an error on macOS, so 10 000 on a
+      # dispatch take two hours there.
+      timeout-minutes: 240
+      profile: auto

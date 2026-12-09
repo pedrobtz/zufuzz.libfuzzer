@@ -138,3 +138,20 @@ test_that("startup_handlers() sees R's own handlers, and R_NO_SEGV_HANDLER", {
   expect_false("SIGILL" %in% without)
   expect_true(all(without %in% with))
 })
+
+test_that("Gate A's ASan preload is a sanitizer runtime in the child, and only there", {
+  skip_without_installed_companion()
+  env <- asan_preload()
+  skip_if(is.null(env), asan_preload_why())
+  # Without the preload the child has no sanitizer (or asan_preload() would
+  # have declined); with it, ASan's entry points resolve.
+  expect_false(child_sanitized())
+  expect_true(child_sanitized(env))
+  expect_true(startsWith(env[["LD_PRELOAD"]], "/"))
+})
+
+test_that("Gate A's ASan configuration is never silently absent where required", {
+  withr::local_envvar(ZUFLF_GATE_A_PRELOAD = "required")
+  skip_if(is.na(asan_preload_why()), "the configuration exists here")
+  expect_error(asan_preload(), "ZUFLF_GATE_A_PRELOAD=required, but ")
+})

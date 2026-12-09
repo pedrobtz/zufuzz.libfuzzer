@@ -1,5 +1,9 @@
 # zufuzz.libfuzzer 0.0.0.9000
 
+* The bridge behaves the same on macOS (Apple clang) and on Linux with an
+  ASan runtime in `LD_PRELOAD` as on plain Linux, fixture for fixture, and
+  a `-fork` campaign's parent holds its memory over 10 000 escaped R
+  errors (Gate A, #5).
 * Findings carry the same fingerprints as under zufuzz's other engines,
   and the per-input controls work in-process (Stage E2, #4): with
   `ZUFUZZ_EXPECT_FINGERPRINT` set, an R error with another fingerprint
