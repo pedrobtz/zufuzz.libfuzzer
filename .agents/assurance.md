@@ -10,14 +10,15 @@ columns as they are.
   example rows.
 
 Written at Stage E0 (2026-12-09), when the package is the vendored
-libFuzzer and the bridge's probes. Later stages add kinds as they add what
-earns them: `emits` with the crash artifacts and sidecars (E1, E2),
-`lifecycle` with the registered counter region (E1); Stage E4 completes
-the file.
+libFuzzer and the bridge's probes. Stage E1 (2026-12-09) adds `emits` (the
+artifacts a campaign leaves, the re-exec wrapper and the argv libFuzzer
+re-executes) and `lifecycle` (the driver and the counter region it
+registers, which live as long as the process). E2 adds the sidecars' rows;
+Stage E4 completes the file.
 
 ## Kinds
 
-`compiled`
+`compiled` `lifecycle` `emits`
 
 ## Required checks
 
@@ -34,3 +35,48 @@ call to r-actions.
 | analyzers     | gap #12 | native-checks.yml |
 | alloc-failure | gap #13 |                   |
 | mutation      | gap #14 |                   |
+
+## Boundaries
+
+One row per boundary the package crosses. An oracle knows the answer:
+
+- a conformance suite or test vectors;
+- a reference implementation;
+- a round trip;
+- equivalent inputs compared;
+- the bytes the other side received.
+
+"No crash" is not an oracle.
+
+<!-- markdownlint-disable MD013 -->
+| Boundary                                         | Oracle                                                                                                                       | Carried by                                                        |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `crash-<sha1>` of an escaped R error             | the fixture's known input `"zf"`: the artifact's bytes, its SHA-1 name, libFuzzer's "Test unit written to" line, exit 77     | tests/testthat/test-bridge.R                                      |
+| `crash-` / `timeout-` of native crashes and hangs | the same input and SHA-1 under SIGSEGV, SIGILL, SIGBUS (with and without R's handler) and both hangs; exits 77 and 70      | tests/testthat/test-signals.R                                     |
+| the re-exec wrapper, read by `/bin/sh`           | the shell itself: a stand-in Rscript prints the arguments and `R_NO_SEGV_HANDLER` it received, for quotes, spaces, `$`, backquotes and UTF-8 | tests/testthat/test-wrapper.R                                     |
+| argv re-executed by `-fork`, `-jobs`, `-minimize_crash` | libFuzzer's own log naming the wrapper as the command, the jobs' logs, and the minimized input equal to the fixture's minimal `"zf"` | tests/testthat/test-reexec.R                                      |
+| zufuzz's counter region, registered with libFuzzer | the site count the harness reports against libFuzzer's "Loaded 1 modules (N inline 8-bit counters)" and "N PCs" lines      | tests/testthat/test-bridge.R                                      |
+<!-- markdownlint-enable MD013 -->
+
+## Objects
+
+One row per object that outlives the call that made it. "Sequences" is
+the test of its out-of-order use (abort then read, use after end, use
+after free). The guard columns name the test, or say why the guard
+cannot apply.
+
+<!-- markdownlint-disable MD013 -->
+| Object                                  | Sequences                                                                                                   | Fork                                                                                       | Unwind                                                                                         | Owner                                                                                                   |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| the driver, its argv and its preserved R callback | tests/testthat/test-bridge.R: a second run is refused; bad arguments are refused before the driver starts   | n/a: libFuzzer's -fork and -jobs start new processes through the wrapper, never fork(); tests/testthat/test-reexec.R | tests/testthat/test-bridge.R: an error escaping run_input() and a restart each abort at the bridge | n/a: argv (copied with `strdup`) and the call are kept for the life of the process, which the driver ends; libFuzzer holds pointers into argv |
+| the counter region registered with libFuzzer | tests/testthat/test-bridge.R: registered once, before the driver; none registered when nothing is instrumented | n/a: as above                                                                              | n/a: registration evaluates no R code                                                          | zufuzz, which freezes the region (`counter_attach("libfuzzer")`) before the engine starts; the PC table is the bridge's, never freed |
+<!-- markdownlint-enable MD013 -->
+
+## Limits
+
+One row per limit the package enforces. "Straddled by" is the test of
+`limit - 1`, `limit` and `limit + 1` on every path that reaches it.
+
+| Limit | Unit                          | Straddled by                                                                                                                |
+| ----- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| none  | n/a: no limit, so no unit     | n/a: E1 enforces no limit of its own; `-timeout`, `-rss_limit_mb` and `-max_len` are libFuzzer's, passed through unchanged |

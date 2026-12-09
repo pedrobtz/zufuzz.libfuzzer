@@ -83,6 +83,48 @@ into zufuzz's design when it next changes:
   The archive's `FuzzerMain.o` is never linked, since nothing in a shared
   object references `main`.
 
+- **zufuzz hands the campaign over through `libfuzzer_engine(run_input,
+  args, harness, wrapper)`** (E1, 2026-12-09), an internal function zufuzz
+  finds by name in this namespace: zufuzz keeps the target call,
+  fingerprint gate, diagnostic and sidecar (`run_input()` returns `TRUE`
+  once it has reported a finding) and builds the argument vector; this
+  package writes the wrapper and runs the driver. One copy of the sidecar
+  code, and no zufuzz internals here. Recorded in zufuzz's design §4 by
+  pedrobtz/zufuzz#104, which adds the dispatch.
+- **The callback nests `R_tryCatchError()` inside `R_UnwindProtect()`**
+  (E1, 2026-12-09; §16 item 3): the handler catches an error that escapes
+  `run_input()` (from `before_each`, say) before it reaches R's top level,
+  where a non-interactive R would `exit()`; the clean-up catches any other
+  jump (a restart, an interrupt) and aborts, since continuing the unwind
+  would cross libFuzzer's frames. Both end as `crash-<sha1>`.
+- **libFuzzer 18 does not handle a SIGSEGV that R has a handler for**
+  (E1, 2026-12-09): `SegvHandler` calls the upstream `SA_SIGINFO` handler
+  *instead of* its own (`return upstream_segv_handler(...)`), so the reset
+  is what saves the artifact, for SIGSEGV as for the other five; §4's
+  "libFuzzer first, R second" is corrected in pedrobtz/zufuzz#104. Seen by
+  disabling the reset: every "with R's handler" crash in `test-signals.R`
+  left no artifact.
+- **`quit()` in a target is a `crash-` artifact** (E1, 2026-12-09, the
+  roadmap's "what it does is recorded"): R's exit path runs and calls
+  `exit()`, and libFuzzer's `atexit` handler, seeing the callback still
+  running, reports "fuzz target exited", saves the input and exits 77. No
+  sidecar: zufuzz saw no R error.
+- **The wrapper names Rscript by absolute path** (E1, 2026-12-09), the
+  `R.home("bin")` of the R that wrote it, rather than §4's
+  `"$R_HOME/bin/Rscript"`: a re-executed child may not have `R_HOME`, and
+  must run the same R. It is written beside itself and renamed into place.
+- **libFuzzer re-executes without quoting** (E1, 2026-12-09):
+  `Command::toString()` joins argv with spaces, so a working directory,
+  corpus path or flag value containing whitespace breaks `-fork`, `-jobs`
+  and `-minimize_crash`. Upstream's behaviour, documented rather than
+  worked around; the wrapper's own contents are quoted.
+- **Under `-fork`, every job gets the user's `-seed`** (E1, 2026-12-09):
+  libFuzzer passes the flag through, so with `-seed` and an uninstrumented
+  target every job repeats the same input. `test-reexec.R` runs `-fork`
+  without `-seed`, with a dictionary that makes a crash likely within a
+  few dozen runs, and asserts at least three distinct crashes out of the
+  dozens it reaches.
+
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying
 [s1]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#second--third-revision-the-packaging

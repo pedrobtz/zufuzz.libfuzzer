@@ -38,11 +38,14 @@ this file: `CLAUDE.md` orients, the design doc decides.
 
 ## Current state
 
-Stage E0 of [`.agents/roadmap.md`](.agents/roadmap.md) is done
-(2026-12-09): libFuzzer vendored from LLVM 18.1.8, linked into the shared
-object with GCC and clang, the `ZUFUZZ_LIBFUZZER_LIB` / `ZUFUZZ_CLANG`
-override, and the CI. There is no user-facing function yet; the bridge has
-only internal probes. Next is E1 (the driver, artifacts, signals, unwind).
+Stages E0 and E1 of [`.agents/roadmap.md`](.agents/roadmap.md) are done
+(2026-12-09): libFuzzer vendored from LLVM 18.1.8 and linked into the
+shared object, and the bridge that runs a campaign: `Rscript harness.R
+corpus/` with `fuzz(engine = "libfuzzer")` is a libFuzzer campaign, its
+findings libFuzzer's `crash-`/`timeout-` artifacts, and `-fork`, `-jobs` and
+`-minimize_crash` re-execute through the wrapper. It needs zufuzz's
+dispatch to the companion (pedrobtz/zufuzz#104). Next is E2 (the
+fingerprint gate, per-input controls and `coverage_out` in-process).
 `DESCRIPTION` has `Depends: zufuzz` with `Remotes: pedrobtz/zufuzz` while
 zufuzz is not on CRAN.
 
@@ -73,6 +76,21 @@ On Debian and Ubuntu clang's archive is in `libclang-rt-<version>-dev`.
 (`--canary` proves it can fail); `tools/vendor/update <tag> <commit>`
 re-vendors (see Vendored native code). Run verify after touching the tree.
 
+The tests that run campaigns start them in child processes, which load
+both packages from the library: run `R CMD INSTALL .` before
+`devtools::test()`, or they skip as "older than the code under test".
+`R CMD INSTALL` reuses the objects under `src/libfuzzer/`, so it is quick
+after the first build. A campaign by hand, from a scratch directory with a
+`corpus/`:
+
+```sh
+ZUFLF_TEST_PRELUDE=$PWD/tests/testthat/fixtures/prelude.R \
+  Rscript --vanilla tests/testthat/fixtures/harness-error.R corpus -runs=100
+```
+
+The step-20 gctorture run a `full` stage asks for is a dispatch with an
+input: `gh workflow run gctorture.yml --ref <branch> -f step=20`.
+
 `sh tools/ci/libfuzzer-linux.sh` is the Linux build gate CI runs
 (`libfuzzer.yaml`): GCC with R's default flags and with `-Wall -pedantic`,
 warning-free, the interface checked with `nm`, then the `ZUFUZZ_CLANG`
@@ -89,13 +107,23 @@ Grows with the stages; zufuzz's design §15 ("File responsibilities", the
   native code). [`configure`](configure) lists its `.cpp` files into
   `OBJECTS`, or, under an override, compiles none of them and puts the
   archive in `PKG_LIBS`.
-- [`src/bridge.cpp`](src/bridge.cpp) is the bridge: routine registration
-  and, at E0, internal probes only (`zflf_driver_help`, which calls
-  `LLVMFuzzerRunDriver` with `-help=1`, the one flag that returns;
-  `zflf_help_flags`, the flag table compiled from the vendored
-  `FuzzerFlags.def`; `zflf_region_size`, zufuzz's region through
-  `R_GetCCallable()`; `zflf_global_symbol`; `zflf_libfuzzer_source`). It
-  declares libFuzzer's interface itself rather than including its headers.
+- [`src/bridge.cpp`](src/bridge.cpp) is the bridge. `zflf_run_driver`
+  registers zufuzz's counter region (through `R_GetCCallable()`) with
+  `__sanitizer_cov_8bit_counters_init` and a PC table of the counters'
+  addresses, resets six signals to `SIG_DFL` and reports which had a
+  handler, and calls `LLVMFuzzerRunDriver`. Its callback copies each input
+  into a `RAWSXP` and calls zufuzz's `run_input()` under
+  `R_UnwindProtect()` and `R_tryCatchError()`, and `abort()`s when that
+  reports a finding, when an R error escapes it, or when R unwinds out of
+  it. E0's internal probes are still there (`zflf_driver_help`,
+  `zflf_help_flags`, `zflf_region_size`, `zflf_global_symbol`,
+  `zflf_libfuzzer_source`). It declares libFuzzer's interface itself
+  rather than including its headers.
+- [`R/fuzz_libfuzzer.R`](R/fuzz_libfuzzer.R) is `libfuzzer_engine()`, the
+  internal function zufuzz's `fuzz(engine = "libfuzzer")` finds by name and
+  calls with `run_input`, the libFuzzer arguments, the harness path and the
+  wrapper path; it writes the re-exec wrapper (`write_wrapper()`) and makes
+  it `argv[0]`.
 - [`R/zzz.R`](R/zzz.R) loads the shared object in `.onLoad()` with
   `library.dynam(local = FALSE)` (from `src/`, under `pkgload::load_all()`)
   and keeps its registered routines; `native()` looks one up.
@@ -146,11 +174,60 @@ Established by E0:
 - **`MemMemTable::Get()` copies zero bytes from `nullptr`** (FuzzerTracePC.h,
   the `-Wnonnull` above). UBSan's `nonnull-attribute` can report it once a
   campaign runs with `-use_memmem`; it is upstream's and harmless.
+Established by E1:
+
+- **zufuzz owns everything an engine shares; the bridge owns the process.**
+  The target call, the fingerprint gate, the diagnostic and the sidecar are
+  zufuzz's `run_input()`; the bridge only decides to `abort()`. zufuzz
+  builds the libFuzzer arguments and names the wrapper; this package
+  writes it. Never copy zufuzz's sidecar or fingerprint code here.
+- **A finding is `abort()`, always.** libFuzzer's SIGABRT handler writes
+  `crash-<sha1>` and exits 77; an R `quit()` in a target reaches
+  libFuzzer's `atexit` handler instead ("fuzz target exited", also a
+  `crash-` and 77). No R code in a campaign may return to the driver after
+  an R error or a jump: R_UnwindProtect's clean-up aborts rather than
+  continue the unwind through libFuzzer's frames.
+- **The signal reset is what makes native crashes artifacts.** libFuzzer
+  18's `SegvHandler` calls an upstream `SA_SIGINFO` SIGSEGV handler
+  *instead of* its own, and leaves SIGILL, SIGBUS, SIGINT, SIGUSR1 and
+  SIGUSR2 to any existing handler, so with R's handlers in place a crash
+  ends in R's "caught segfault" with no artifact and Ctrl-C only sets R's
+  interrupt flag. `test-signals.R` runs each crash with and without
+  `R_NO_SEGV_HANDLER`; removing the reset turns the "with" half red.
+- **The driver runs once per process** (`zflf_started`): libFuzzer's state
+  is global, and only `-help=1` returns.
+- **The wrapper is argv[0], by absolute path, and sets
+  `R_NO_SEGV_HANDLER=1`.** libFuzzer joins a re-executed command without
+  quoting (`Command::toString()`), so a working directory, corpus or flag
+  value containing whitespace breaks `-fork`, `-jobs` and
+  `-minimize_crash`; the wrapper's own contents are quoted
+  (`shell_quote()`).
+- **`.zufuzz/` is relative to the working directory**, as zufuzz's default
+  artifact directory is: a campaign writes its wrapper under
+  `.zufuzz/bin/`, and `-jobs` writes `fuzz-<n>.log` beside it. Tests run
+  each campaign in a directory of its own.
 - **`NEWS.md`'s heading is `# zufuzz.libfuzzer 0.0.0.9000`**: R 4.6 reads
   no entries under "(development version)" and `R CMD check` NOTEs it.
 
 ## Testing
 
+- A campaign ends its process, so every test that starts one runs a
+  fixture harness from `tests/testthat/fixtures/` in a child through
+  `processx` (`helper-harness.R`: `run_harness()`, `campaign_dir()`,
+  `run_driver_calls()`), in a directory of its own, and reads the exit
+  status, stderr and `.zufuzz/artifacts/`. Each fixture's finding is known
+  in advance (the input `"zf"` and its SHA-1), so no test depends on the
+  fuzzer finding anything by luck. `prelude.R` gives a fixture the test
+  process's library paths and, when the test process runs under
+  gctorture, the same step for the campaign; tests whose budget a slowed
+  input would break (the hangs, the re-exec runs) do not pass it on.
+- The native fixtures (`fixtures/native.c`: NULL dereference, undefined
+  instruction, a read past a truncated mapping, a busy loop) are compiled
+  once per test process with `R CMD SHLIB`; they are never part of the
+  package.
+- `test-bridge.R`, `test-signals.R`, `test-reexec.R` and `test-wrapper.R`
+  are E1's; the first three skip under `devtools::test()` unless the
+  installed copy is current (see Commands).
 - `test-build.R` is E0's: `nm` on the loaded shared object (defined
   `LLVMFuzzerRunDriver` and `__sanitizer_cov_8bit_counters_init`, no
   `main`), the driver's `-help=1` output against the vendored
@@ -160,7 +237,8 @@ Established by E0:
   and restores it.
 - `helper-nm.R` reads `nm -D` (Linux) or `nm -g` (macOS) in POSIX format;
   `test-helper-nm.R` keeps it from passing vacuously.
-- The suite runs in a few seconds; `R CMD check` takes about a minute,
+- The suite takes about two minutes, nearly all of it the campaigns
+  (the `-fork` run about 15 seconds); `R CMD check` adds about a minute,
   most of it compiling libFuzzer.
 
 ## Continuous integration
@@ -176,7 +254,8 @@ The shared workflows this package calls:
   objects excluded), `analyzers.yml` (C only, so it analyses nothing yet:
   #12), `cran-special.yml` and `vendor.yml` over `tools/vendor/verify`.
 - `gctorture.yml`: the example caller, wide step on pull requests, step 100
-  daily.
+  daily, and a `step` input on dispatch (E1) for the step-20 run a `full`
+  stage needs.
 - `libfuzzer.yaml`, the package's own: `tools/ci/libfuzzer-linux.sh` on
   Ubuntu (see Commands), gated through `changes.yml`.
 - `assurance.yaml`: `assurance.yml` with `ungated-jobs: fail`, over
