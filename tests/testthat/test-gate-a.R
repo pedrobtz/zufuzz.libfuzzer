@@ -170,7 +170,13 @@ run_once_log <- function(env, engine, inputs) {
   log <- file.path(wd, "controls.log")
   res <- run_harness(
     "harness-controls.R",
-    input_files(wd, inputs),
+    # gc_torture(7) makes an input slow: past zufuzz's 25-second
+    # -timeout on R-devel built with constant checking (cran-special's
+    # rcnst, PR #19). The timeout is not what this test is about.
+    c(
+      input_files(wd, inputs),
+      if (identical(engine, "libfuzzer")) "-timeout=600"
+    ),
     env = c(env, ZUFLF_TEST_ENGINE = engine, ZUFLF_TEST_LOG = log),
     wd = wd,
     corpus = FALSE
@@ -697,7 +703,7 @@ for (config in c("plain", "ASan preloaded")) {
   }
 }
 
-test_that("Gate A (ASan preloaded): -detect_leaks=1 brings back libFuzzer's re-runs (the flag is the cause)", {
+test_that("Gate A (ASan preloaded): each input runs once, and twice only with -detect_leaks=1", {
   skip_if(
     current_gctorture_step() > 0L,
     "Gate A compares platforms, not GC safety; R-CMD-check and platforms run it"
@@ -705,22 +711,23 @@ test_that("Gate A (ASan preloaded): -detect_leaks=1 brings back libFuzzer's re-r
   skip_without_installed_companion()
   env <- asan_preload()
   skip_if(is.null(env), asan_preload_why())
-  wd <- campaign_dir()
-  log <- file.path(wd, "controls.log")
-  res <- run_harness(
-    "harness-controls.R",
-    c(
-      input_files(wd, list(charToRaw("a"), charToRaw("b"), charToRaw("a"))),
-      "-detect_leaks=1"
-    ),
-    env = c(env, ZUFLF_TEST_LOG = log),
-    wd = wd,
-    corpus = FALSE
-  )
-  expect_identical(res$status, 0L)
-  # An input that allocated more than it freed runs twice: what the
-  # companion's leading -detect_leaks=0 prevents by default.
-  inputs <- sub(" .*", "", readLines(log))
-  expect_gt(length(inputs), 3L)
-  expect_identical(unique(inputs), c("a", "b"))
+  ran <- function(flags) {
+    wd <- campaign_dir()
+    log <- file.path(wd, "inputs.log")
+    res <- run_harness(
+      "harness-keep.R",
+      c(input_files(wd, list(charToRaw("a"), charToRaw("b"))), flags),
+      env = c(env, ZUFLF_TEST_LOG = log),
+      wd = wd,
+      corpus = FALSE
+    )
+    expect_identical(res$status, 0L)
+    readLines(log)
+  }
+  # Every input keeps 1 MB, so each ends with more mallocs than frees. By
+  # default (the companion's leading -detect_leaks=0) each runs once; a
+  # harness's own -detect_leaks=1, later in argv, wins and brings back
+  # libFuzzer's second run of each (#20).
+  expect_identical(ran(character()), c("a", "b"))
+  expect_identical(ran("-detect_leaks=1"), c("a", "a", "b", "b"))
 })
