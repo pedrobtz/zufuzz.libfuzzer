@@ -124,6 +124,14 @@ into zufuzz's design when it next changes:
   without `-seed`, with a dictionary that makes a crash likely within a
   few dozen runs, and asserts at least three distinct crashes out of the
   dozens it reaches.
+- **Under `-fork`, the exit status is the last job's** (E1, 2026-12-09):
+  libFuzzer exits with the code of the last child it ran, 0 or 77 by
+  which job happened to be last, and on macOS with the raw `system()`
+  status (77 << 8), which `exit()` truncates to 0. Seen in CI, where the
+  same run exited 77 on Ubuntu and 0 on macOS. A forked campaign's outcome
+  is read from its artifacts, as zufuzz's launcher reads every engine's
+  (§12); `test-reexec.R` checks the status against libFuzzer's own
+  "INFO: exiting:" line.
 
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying
