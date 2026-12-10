@@ -38,7 +38,7 @@ These come from zufuzz's roadmap and hold for every stage:
 | E0 | [Foundation with vendored libFuzzer](#stage-e0--foundation-with-vendored-libfuzzer) | full | [#2](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/2) | [#15](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/15) | 2026-12-09 |
 | E1 | [Bridge: driver, artifacts, signals, unwind](#stage-e1--bridge-driver-artifacts-signals-unwind) | full | [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3) | [#16](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/16) | 2026-12-09 |
 | E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | [#18](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/18) | 2026-12-09 |
-| A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | | |
+| A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | [#19](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/19) | 2026-12-10 |
 | E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | | |
 | E4 | [Assurance](#stage-e4--assurance) | quick | [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7) | | |
 | E5 | [Full CI](#stage-e5--full-ci) | full | [#8](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/8) | | |
@@ -332,6 +332,40 @@ E3 and zufuzz's companion-dependent stages can build on it.
   than worked around in user documentation; zufuzz itself is unaffected.
 
 **Design.** zufuzz [§4 Signals][d4sig], [§16][d16] items 1, 3, 5, 6.
+
+**Result (2026-12-10): passed, no platform dropped.** Full profile on
+[#19](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/19) at `4673692`
+([platforms](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48440563183),
+[R-CMD-check](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48440563261),
+[native-checks](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48440563445)).
+
+- **Platform equality** (`test-gate-a.R`, 23 E1–E2 cases): every case's
+  outcome equals plain Linux's on Ubuntu (GCC 13, R 4.6.2 and oldrel),
+  macOS (Apple clang, arm64, R-CMD-check's leg and platforms'), the
+  CRAN-like containers, and Ubuntu with gcc's `libasan.so` in
+  `LD_PRELOAD`. The signal reset holds everywhere: native SIGSEGV, SIGILL
+  and SIGBUS with and without R's handler are `crash-` artifacts, hangs
+  `timeout-`, Ctrl-C exit 72; unwind protection holds for an escaped
+  error, an error outside the target, a restart and `quit()`.
+- **Deviation found and fixed, #20:** under any sanitizer runtime (the
+  preload, and R built with ASan in the asan jobs) libFuzzer's leak
+  detection ran nearly every R input twice, so `before_each`, `rng_seed`,
+  `gc_torture` and `coverage_out` differed from run-once (E2's own tests
+  failed on both asan jobs, which E2's quick tier never ran). The
+  companion now passes `-detect_leaks=0` first (design, 2026-12-10).
+- **Leaks** (`tools/gate-a/memory.R`, the `-fork` parent over escaped
+  errors under `-fork=1 -ignore_crashes=1`, limit 1 MiB plus libFuzzer's
+  corpus, here empty):
+
+  | Platform | Errors | Parent memory | Growth | Open fds | Time |
+  | --- | --- | --- | --- | --- | --- |
+  | Ubuntu, x86_64 (CI) | 10 000 | 87 936 KiB (VmRSS) | 0 KiB over 8 004 | 5 to 6 | 1 619 s |
+  | macOS, arm64 (CI, full on a pull request) | 1 000 | 83 778 KiB (footprint) | 0 KiB over 794 | n/a | 226 s |
+  | macOS, x86_64 (a maintainer's Mac) | 10 000 | 77 092 KiB (footprint) | 4 KiB over 8 016 (0.5 B an error) | n/a | 5 210 s |
+
+  macOS's 10 000 in CI runs on a dispatch of `platforms.yaml`, which
+  needs the workflow on `main` (design, 2026-12-10). A parent leaking
+  64 KiB a second failed the script (5 336 KiB over 161 errors).
 
 ## Stage E3 — Preload object and Configuration B
 

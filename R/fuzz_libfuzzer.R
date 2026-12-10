@@ -16,7 +16,8 @@
 #              (Stage E2)
 #
 # and has already switched the counter sink to "libfuzzer". This side writes
-# the wrapper, makes it argv[0], and calls the driver, which never returns.
+# the wrapper, makes it argv[0], puts -detect_leaks=0 before `args`
+# (driver_argv()), and calls the driver, which never returns.
 
 libfuzzer_engine <- function(
   run_input,
@@ -45,7 +46,25 @@ libfuzzer_engine <- function(
     ))
   }
   argv0 <- write_wrapper(wrapper, harness)
-  .Call(native("zflf_run_driver"), c(argv0, args), run_input, coverage)
+  .Call(
+    native("zflf_run_driver"),
+    driver_argv(argv0, args),
+    run_input,
+    coverage
+  )
+}
+
+# The driver's argv: the wrapper, libFuzzer's -detect_leaks=0, then zufuzz's
+# arguments. With a sanitizer runtime in the process (zufuzz's
+# Configurations A and B, or ASan preloaded), libFuzzer runs an input a
+# second time whenever it allocated more than it freed, which an R target
+# nearly always does, until it gives up after 1000 inputs
+# (TryDetectingAMemoryLeak). That broke run-once's per-input semantics,
+# before_each, rng_seed, gc_torture and the coverage_out sums, under ASan
+# (Gate A, 2026-12-10). First, so that a user's own -detect_leaks=1, later
+# in argv, still wins: libFuzzer's flags are last-wins.
+driver_argv <- function(argv0, args) {
+  c(argv0, "-detect_leaks=0", args)
 }
 
 # The re-exec wrapper (design §4, "Timeouts, memory, interrupts"; §8):

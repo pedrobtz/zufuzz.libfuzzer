@@ -147,6 +147,37 @@ into zufuzz's design when it next changes:
   byte-for-byte upstream, which compiler-rt itself never builds with a
   sanitizer.
 
+- **Gate A's oracle is plain Linux's outcome of each E1–E2 fixture**
+  (Gate A, 2026-12-10): `test-gate-a.R` reduces every fixture's campaign
+  to its exit status, artifacts, sidecars and the lines libFuzzer and
+  zufuzz print, and holds the plain-Linux table there; every plain Linux
+  leg checks it, and macOS and Linux with ASan in `LD_PRELOAD` must equal
+  it. The one difference libFuzzer makes on purpose, `-fork`'s exit
+  status, enters as "the status libFuzzer's `INFO: exiting:` line names".
+- **The ASan-preloaded configuration runs with `detect_leaks=0`**
+  (Gate A, 2026-12-10): R does not free everything at exit, and
+  LeakSanitizer's report would replace every campaign's exit status, the
+  outcome under comparison; leaks are the memory script's question. ASan
+  is not preloaded into an R that already has a sanitizer runtime (the
+  sanitizer jobs), which would be a second runtime.
+- **Gate A's leak test runs 10 000 escaped errors in every full profile
+  on Ubuntu and on a dispatch on macOS, and 1 000 on macOS's other full
+  runs** (2026-12-10): a 100-minute job on one of about five shared macOS
+  runners every week costs more than the tenfold sensitivity it buys over
+  the shared code Ubuntu already covers; the rule per error is the same
+  at every N. It measures the fork parent, the R process that lives
+  through every error, by VmRSS on Linux and by physical footprint on
+  macOS, whose RSS falls as the system compresses an idle process's pages.
+
+- **The companion passes `-detect_leaks=0` first** (Gate A, 2026-12-10,
+  #20): under any sanitizer runtime libFuzzer re-runs every input on which
+  R allocates more than it frees (nearly all of them) until it gives up
+  after 1000 attempts, which breaks per-input controls and `coverage_out`
+  against run-once; under zufuzz's `ASAN_OPTIONS=detect_leaks=0` that
+  re-run detects nothing, and a `leak-` artifact is not a zufuzz finding.
+  `driver_argv()` puts it right after argv[0], so a user's later
+  `-detect_leaks=1` still wins. To be carried into zufuzz's §4 and §10.
+
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying
 [s1]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#second--third-revision-the-packaging

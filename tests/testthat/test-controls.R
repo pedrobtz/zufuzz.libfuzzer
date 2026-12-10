@@ -7,7 +7,13 @@ controls_log <- function(engine, inputs) {
   log <- file.path(wd, "controls.log")
   res <- run_harness(
     "harness-controls.R",
-    input_files(wd, inputs),
+    # gc_torture(7) makes an input slow: past zufuzz's 25-second
+    # -timeout on R-devel built with constant checking (cran-special's
+    # rcnst, PR #19). The timeout is not what this test is about.
+    c(
+      input_files(wd, inputs),
+      if (identical(engine, "libfuzzer")) "-timeout=600"
+    ),
     env = c(ZUFLF_TEST_ENGINE = engine, ZUFLF_TEST_LOG = log),
     wd = wd,
     corpus = FALSE

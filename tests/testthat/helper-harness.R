@@ -158,14 +158,18 @@ native_fixture_lib <- local({
 # runtime installed (ASan and UBSan take SIGSEGV and SIGBUS). Read with
 # sigaction() by the native fixture in a child of its own, apart from the
 # bridge, so it is the oracle for the bridge's "had a handler" report.
+# `env` is added to the child's environment (Gate A's LD_PRELOAD).
 startup_handlers <- local({
   cache <- list()
-  function(no_segv) {
-    key <- if (no_segv) "without" else "with"
+  function(no_segv, env = character()) {
+    key <- paste(
+      if (no_segv) "without" else "with",
+      paste(names(env), env, sep = "=", collapse = "\n")
+    )
     if (!is.null(cache[[key]])) {
       return(cache[[key]])
     }
-    env <- harness_env()
+    env <- harness_env(env)
     if (no_segv) {
       env[["R_NO_SEGV_HANDLER"]] <- "1"
     }
@@ -358,4 +362,94 @@ run_once_fingerprint <- function(harness, input) {
   name <- paste0("crash-", sha1_of(input))
   testthat::expect_identical(res$artifacts, name)
   sidecar_of(res, name)$fingerprint
+}
+
+# Whether a fresh R in `env` has a sanitizer runtime (the native fixture's
+# dlsym() of ASan's, UBSan's, TSan's and MSan's entry points).
+child_sanitized <- function(env = character()) {
+  code <- sprintf(
+    "dyn.load(%s); cat(.Call('zflf_fx_sanitized'))",
+    deparse(native_fixture_lib())
+  )
+  res <- processx::run(
+    file.path(R.home("bin"), "Rscript"),
+    c("--vanilla", "-e", code),
+    env = harness_env(env),
+    error_on_status = FALSE,
+    timeout = 120
+  )
+  identical(trimws(res$stdout), "TRUE")
+}
+
+# The shared ASan runtime of the compiler R builds with, or of gcc, cc or
+# clang, as an absolute path; NA when none has one.
+asan_runtime <- function() {
+  cc <- strsplit(
+    trimws(suppressWarnings(system2(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "config", "CC"),
+      stdout = TRUE,
+      stderr = FALSE
+    ))),
+    " ",
+    fixed = TRUE
+  )[[1L]][1L]
+  arch <- Sys.info()[["machine"]]
+  for (compiler in unique(c(cc, "gcc", "cc", "clang"))) {
+    if (is.na(compiler) || !nzchar(Sys.which(compiler))) {
+      next
+    }
+    for (lib in c("libasan.so", paste0("libclang_rt.asan-", arch, ".so"))) {
+      path <- suppressWarnings(system2(
+        compiler,
+        paste0("-print-file-name=", lib),
+        stdout = TRUE,
+        stderr = FALSE
+      ))
+      path <- trimws(path[1L])
+      if (!is.na(path) && startsWith(path, "/") && file.exists(path)) {
+        return(normalizePath(path))
+      }
+    }
+  }
+  NA_character_
+}
+
+# Gate A's second Linux configuration: a stock R with the compiler's ASan
+# runtime in LD_PRELOAD, the way zufuzz's Configuration B starts R (design
+# §10). LeakSanitizer is off: R does not free everything at exit, and its
+# report would replace every campaign's exit status. NULL where the
+# configuration cannot be built, with asan_preload_absent() saying why;
+# with ZUFLF_GATE_A_PRELOAD=required (tools/ci/platform.sh on Ubuntu) that
+# is an error, so the configuration cannot go missing silently.
+asan_preload <- local({
+  why <- NULL
+  function() {
+    if (is.null(why)) {
+      why <<- asan_preload_why()
+    }
+    if (is.na(why)) {
+      return(c(LD_PRELOAD = asan_runtime(), ASAN_OPTIONS = "detect_leaks=0"))
+    }
+    if (identical(Sys.getenv("ZUFLF_GATE_A_PRELOAD"), "required")) {
+      stop("ZUFLF_GATE_A_PRELOAD=required, but ", why)
+    }
+    NULL
+  }
+})
+
+# Why asan_preload() is NULL, or NA when it is not.
+asan_preload_why <- function() {
+  if (!identical(Sys.info()[["sysname"]], "Linux")) {
+    return("LD_PRELOAD of an ASan runtime is Gate A's Linux configuration")
+  }
+  if (child_sanitized()) {
+    return(
+      "R already has a sanitizer runtime (a sanitizer job), so none is preloaded"
+    )
+  }
+  if (is.na(asan_runtime())) {
+    return("no compiler here has a shared ASan runtime")
+  }
+  NA_character_
 }

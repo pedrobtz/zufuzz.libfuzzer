@@ -47,8 +47,11 @@ findings libFuzzer's `crash-`/`timeout-` artifacts, and `-fork`, `-jobs` and
 dispatch to the companion (pedrobtz/zufuzz#104). E2 tests the fingerprint
 gate and the per-input controls in-process, writes `coverage_out` during a
 campaign, and gave zufuzz's `minimize()` its `-minimize_crash` accelerator
-(zufuzz's side in the zufuzz pull request the roadmap names). Next is Gate
-A.
+(zufuzz's side in the zufuzz pull request the roadmap names). Gate A
+(2026-12-10) compares every E1-E2 fixture's outcome on macOS and on Linux
+with ASan preloaded against plain Linux's, and measures a `-fork`
+parent's memory over 10 000 escaped errors; its results are in the
+roadmap. Next is E3.
 `DESCRIPTION` has `Depends: zufuzz` with `Remotes: pedrobtz/zufuzz` while
 zufuzz is not on CRAN.
 
@@ -93,6 +96,14 @@ ZUFLF_TEST_PRELUDE=$PWD/tests/testthat/fixtures/prelude.R \
 
 The step-20 gctorture run a `full` stage asks for is a dispatch with an
 input: `gh workflow run gctorture.yml --ref <branch> -f step=20`.
+
+Gate A's leak measurement, from the package root once both packages are
+installed (about 0.6 s an error on macOS; `PASS` or `FAIL` last, exit 1 on
+`FAIL`):
+
+```sh
+Rscript tools/gate-a/memory.R 10000 memory.tsv
+```
 
 `sh tools/ci/libfuzzer-linux.sh` is the Linux build gate CI runs
 (`libfuzzer.yaml`): GCC with R's default flags and with `-Wall -pedantic`,
@@ -236,6 +247,16 @@ Established by E2:
 - **`zflf_run_driver` takes three arguments**: argv, `run_input` and
   `coverage` (a function or NULL).
 
+Established by Gate A:
+
+- **argv[1] is `-detect_leaks=0`** (`driver_argv()`). Never drop it: under
+  any sanitizer runtime libFuzzer would run each input R allocates in
+  twice, and `before_each`, `rng_seed`, `gc_torture` and `coverage_out`
+  would no longer match run-once (#20). A user's later `-detect_leaks=1`
+  wins, by design.
+- **A quick-tier stage is not seen under ASan.** The asan jobs run only
+  in the full profile; #20 hid in E2 (quick) until Gate A's full run.
+
 - **`NEWS.md`'s heading is `# zufuzz.libfuzzer 0.0.0.9000`**: R 4.6 reads
   no entries under "(development version)" and `R CMD check` NOTEs it.
 
@@ -275,6 +296,16 @@ Established by E2:
 - `test-bridge.R`, `test-signals.R`, `test-reexec.R` and `test-wrapper.R`
   are E1's; the first three skip under `devtools::test()` unless the
   installed copy is current (see Commands).
+- `test-gate-a.R` is Gate A's: every E1-E2 fixture run again and reduced
+  to an outcome (status, artifacts, sidecars, the lines libFuzzer and
+  zufuzz print), compared with `plain_linux`, the table in that file, which
+  every plain Linux leg checks. On Linux it runs each case a second time
+  with the compiler's ASan runtime in `LD_PRELOAD` (`asan_preload()`,
+  `detect_leaks=0`), except in an R that already has a sanitizer runtime;
+  `ZUFLF_GATE_A_PRELOAD=required` (set by `tools/ci/platform.sh` on
+  Ubuntu) makes a missing runtime an error rather than a skip. It skips
+  under gctorture, which it would not exercise. A new E-stage fixture gets
+  a case and a row there.
 - `test-build.R` is E0's: `nm` on the loaded shared object (defined
   `LLVMFuzzerRunDriver` and `__sanitizer_cov_8bit_counters_init`, no
   `main`), the driver's `-help=1` output against the vendored
@@ -284,7 +315,8 @@ Established by E2:
   and restores it.
 - `helper-nm.R` reads `nm -D` (Linux) or `nm -g` (macOS) in POSIX format;
   `test-helper-nm.R` keeps it from passing vacuously.
-- The suite takes about two minutes, nearly all of it the campaigns
+- The suite takes about three minutes (Gate A's doubles the campaigns, and
+  triples them on Linux), nearly all of it the campaigns
   (the `-fork` run about 15 seconds); `R CMD check` adds about a minute,
   most of it compiling libFuzzer.
 
@@ -311,6 +343,13 @@ The shared workflows this package calls:
   stage needs.
 - `libfuzzer.yaml`, the package's own: `tools/ci/libfuzzer-linux.sh` on
   Ubuntu (see Commands), gated through `changes.yml`.
+- `platforms.yaml`: `platforms.yml` on macOS and Ubuntu (no Windows),
+  running `tools/ci/platform.sh`: Gate A's outcome comparison
+  (`tools/ci/gate-a-tests.R`, which fails on a skip the platform does not
+  excuse), with the ASan preload required on Ubuntu, and in the full
+  profile `tools/gate-a/memory.R` over 10 000 escaped errors on Ubuntu, and
+  on macOS 10 000 on a dispatch and 1 000 otherwise (design, 2026-12-10).
+  A dispatch needs the workflow on `main`.
 - `assurance.yaml`: `assurance.yml` with `ungated-jobs: fail`, over
   [`.agents/assurance.md`](.agents/assurance.md).
 - `coverage.yaml`: `coverage.yml` with `native: true`.

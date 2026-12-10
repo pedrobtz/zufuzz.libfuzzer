@@ -15,8 +15,9 @@ artifacts a campaign leaves, the re-exec wrapper and the argv libFuzzer
 re-executes) and `lifecycle` (the driver and the counter region it
 registers, which live as long as the process). E2 (2026-12-09) adds the
 fingerprint gate, the per-input controls, the coverage report and the
-`-minimize_crash` path of zufuzz's `minimize()`; Stage E4 completes the
-file.
+`-minimize_crash` path of zufuzz's `minimize()`. Gate A (2026-12-10)
+adds the platform comparison and the fork parent's memory. Stage E4
+completes the file.
 
 ## Kinds
 
@@ -63,6 +64,8 @@ One row per boundary the package crosses. An oracle knows the answer:
 | `before_each`, `rng_seed`, `gc_torture` per input | zufuzz's run-once over the same inputs: identical per-input log lines, and `set.seed(42)`'s first draw | tests/testthat/test-controls.R |
 | `coverage_out`, written during a campaign        | zufuzz's run-once report over the inputs that completed, on a clean exit, a finding and a timeout (two of them `_Exit()`) | tests/testthat/test-coverage.R |
 | `minimize()` through `-minimize_crash`           | the fixture's own edge between two errors (6 bytes), and a log of the inputs libFuzzer's minimizing steps ran | tests/testthat/test-minimize.R |
+| the bridge on each platform (Gate A): macOS with Apple clang, Linux with ASan in `LD_PRELOAD` | plain Linux's outcome of every E1–E2 fixture (status, artifacts, sidecars, libFuzzer's and zufuzz's lines), checked on each plain Linux leg | tests/testthat/test-gate-a.R |
+| the `-fork` parent over 10 000 escaped errors (Gate A) | its own memory, the median over the second tenth of the errors against the last tenth, within libFuzzer's corpus bytes plus 1 MiB, and open fds on Linux; run by platforms.yaml in the full profile | tools/gate-a/memory.R |
 <!-- markdownlint-enable MD013 -->
 
 ## Objects
