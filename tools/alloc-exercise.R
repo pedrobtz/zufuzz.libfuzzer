@@ -24,6 +24,10 @@
 # ends the run with its error. Each step says so on stderr first, so a run
 # that ends without an error line says where it was; warnings print at
 # once, so that "cannot open the connection" carries its reason.
+# No regular expression: R's TRE compiler is not this package's, and a
+# failed allocation in it errors or crashes on its own (the second sweep,
+# run 48468453360), so the checks match text with startsWith() and
+# fixed = TRUE.
 
 options(warn = 1)
 step <- function(name) cat("alloc-exercise: step ", name, "\n", sep = "", file = stderr())
@@ -56,7 +60,7 @@ withCallingHandlers(
     help <- ns$driver_help("zflf-alloc")
     stopifnot(
       identical(help$status, 0L),
-      any(grepl("^Usage:", help$output)),
+      any(startsWith(help$output, "Usage:")),
       length(ns$help_flags()) > 50L
     )
     step("region")
@@ -92,7 +96,7 @@ withCallingHandlers(
     )
     # A driver that already ran (the failure came after it) refuses a
     # second run, as it must.
-    if (!identical(again, "ok") && !grepl("already run", again)) {
+    if (!identical(again, "ok") && !grepl("already run", again, fixed = TRUE)) {
       cat("alloc-exercise: the second call failed:", again, "\n", file = stderr())
       tools::pskill(Sys.getpid(), tools::SIGKILL)
     }
