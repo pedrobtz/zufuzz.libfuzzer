@@ -62,13 +62,15 @@ call to r-actions.
   `tools/bridge/driver` (dispatch, and pull requests that change either).
   The rest of `bridge.cpp` calls R or ends the process; Mull needs an
   executable to kill a mutant, so the R suite stays its test. The first
-  run (2026-12-10) killed 62 of 74; the six non-equivalent survivors, all
-  in the tee's EINTR and short-write handling, were killed by the
-  scripted-fault checks of #27. The six equivalent ones: the saturation
-  bound `> 255` as `>= 255` (line 22), the `-jobs` default's `> 0` on an
-  unsigned value and the `<` of its minimum (166, 167), and three in the
-  tee's loop bounds (205, 210, 216) where a zero-byte write or copy
-  changes nothing.
+  run (2026-12-10) killed 62 of 74. The six non-equivalent survivors were
+  all in the tee's EINTR and short-write handling. The scripted-fault
+  checks of #27 kill them, and the run after them killed 69 of 74. The five
+  that survive are equivalent:
+  - the saturation bound `> 255` written as `>= 255` (line 22);
+  - the `-jobs` default's `> 0` on an unsigned value, and the `<` of its
+    minimum (lines 166 and 167);
+  - two of the tee's loop bounds (lines 205 and 216), where a zero-byte
+    write or copy changes nothing.
 
 ## Boundaries
 

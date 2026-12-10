@@ -274,7 +274,7 @@ into zufuzz's design when it next changes:
   two descriptors, the other calls passing to the C library; signals and
   timers would kill the same mutants only by timing. Fixed in E4 before
   merging rather than deferred, so the stage closes with no live
-  survivor; the six others are equivalent.
+  survivor; the five that survive the next run are equivalent.
 
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying

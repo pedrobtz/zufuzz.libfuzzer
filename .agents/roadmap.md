@@ -509,7 +509,8 @@ here and #24 moved under "After 0.1.0". Mutation's first run killed 62
 of 74 mutants (#27): `check_tee()` now drives `zflf_tee_copy()` through a
 bad input descriptor, EINTR on reads and writes, a write that returns 0
 and short writes, scripted through the driver's own `read()` and
-`write()`, killing the six non-equivalent survivors; the other six are
+`write()`, killing the six non-equivalent survivors (and one of those
+first read as equivalent); the run after kills 69, and the five left are
 equivalent.
 
 ## Stage E5 — Full CI
