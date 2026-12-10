@@ -2,6 +2,20 @@
 
 ## zufuzz.libfuzzer 0.0.0.9000
 
+- The startup check now runs in exactly the processes where libFuzzer’s
+  driver runs inputs. It reads the flags the way libFuzzer’s own
+  `ParseFlags()` does
+  ([\#23](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/23)). It
+  used to stay off under `-workers` without `-jobs`, and when `-fork` or
+  `-merge` was given input files, which libFuzzer runs in the process
+  itself.
+
+- When `fuzz(engine = "libfuzzer")` cannot allocate the driver’s
+  arguments, PC table or coverage sums, the bridge now frees what it had
+  already allocated and raises an R error. Nothing is registered with
+  libFuzzer first, so a second call can start over
+  ([\#13](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/13)).
+
 - [`preload_path()`](https://pedrobtz.github.io/zufuzz.libfuzzer/reference/preload_path.md),
   the package’s one export, returns the preload object for a target
   package built with AddressSanitizer on a stock R (zufuzz’s
