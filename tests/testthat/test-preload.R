@@ -269,6 +269,9 @@ test_that("on macOS, what DYLD_INSERT_LIBRARIES does is recorded", {
     "'; the preload ",
     if (drove) "drove the campaign" else "did not reach R"
   )
+  if (!identical(res$status, 0L)) {
+    message("macOS: status ", res$status, "; stderr:\n", res$stderr)
+  }
   # Whatever reaches R, the campaign runs to its budget.
   expect_identical(res$status, 0L)
   expect_false(grepl("AddressSanitizer|double free", res$stderr))
