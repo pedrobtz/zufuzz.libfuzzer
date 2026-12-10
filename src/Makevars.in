@@ -3,11 +3,24 @@
 # ZUFUZZ_LIBFUZZER_LIB / ZUFUZZ_CLANG. Edit this file, not that one.
 CXX_STD = CXX17
 PKG_CPPFLAGS = @ZUFUZZ_SOURCE@
-PKG_LIBS = @ZUFUZZ_LIBS@
-OBJECTS = bridge.o@ZUFUZZ_OBJECTS@
+PKG_LIBS = @ZUFUZZ_LIBS@ @ZUFUZZ_SYMBOLIC@
+LIBFUZZER_OBJECTS =@ZUFUZZ_OBJECTS@
+OBJECTS = bridge.o $(LIBFUZZER_OBJECTS)
+
+# The preload object preload_path() returns (Stage E3), installed under
+# preload/ by install.libs.R: libFuzzer, from the same objects, and
+# preload.cpp, linked without R and without R's link line (which names
+# libR on some platforms). configure chooses -shared or -dynamiclib.
+PRELOAD = zufuzz_preload@ZUFUZZ_PRELOAD_EXT@
 
 # The rules below would otherwise become make's default goal.
-all: $(SHLIB)
+all: $(SHLIB) $(PRELOAD)
+
+preload.o: preload.cpp
+	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) '-DZFLF_PRELOAD_INFO="@ZUFUZZ_PRELOAD_INFO@"' -c preload.cpp -o $@
+
+$(PRELOAD): preload.o $(LIBFUZZER_OBJECTS)
+	$(CXX) @ZUFUZZ_PRELOAD_LDFLAGS@ -o $@ preload.o $(LIBFUZZER_OBJECTS) @ZUFUZZ_LIBS@ @ZUFUZZ_PRELOAD_LIBS@
 
 # FuzzerTracePC.cpp defines the sancov callbacks, and GCC 15 under any
 # -fsanitize= (the sanitizer jobs) declares __sanitizer_cov_trace_switch as

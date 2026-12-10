@@ -20,9 +20,18 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+// <mach-o/dyld.h>'s declaration: the header itself redefines R's TRUE and
+// FALSE.
+extern "C" int _NSGetExecutablePath(char *buf, uint32_t *bufsize);
+#endif
+
+#include <cerrno>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -147,6 +156,27 @@ SEXP zflf_region_size(void) {
     return Rf_ScalarReal((double) (end - start));
 }
 
+} // extern "C"
+
+// `name` as the global scope resolves it: the executable, the preloaded
+// objects, their dependencies, then everything loaded with RTLD_GLOBAL, in
+// that order, which is what a package loaded later (RTLD_LOCAL) binds
+// through first. Through the main program's handle, not RTLD_DEFAULT:
+// glibc resolves RTLD_DEFAULT in the caller's own scope, and this object is
+// linked -Bsymbolic (configure), which puts the object itself first, so
+// RTLD_DEFAULT here would always answer with this package's own copy.
+void *zflf_global_lookup(const char *name) {
+    void *main_program = dlopen(nullptr, RTLD_LAZY);
+    if (main_program == nullptr) {
+        return nullptr;
+    }
+    void *p = dlsym(main_program, name);
+    dlclose(main_program);
+    return p;
+}
+
+extern "C" {
+
 // Whether the dynamic linker resolves `name` in the global scope, as it
 // would for a target package loaded later. TRUE for libFuzzer's symbols
 // only if this shared object was loaded with local = FALSE (design §10).
@@ -155,7 +185,7 @@ SEXP zflf_global_symbol(SEXP name_) {
         STRING_ELT(name_, 0) == NA_STRING) {
         Rf_error("name must be a single string");
     }
-    void *p = dlsym(RTLD_DEFAULT, CHAR(STRING_ELT(name_, 0)));
+    void *p = zflf_global_lookup(CHAR(STRING_ELT(name_, 0)));
     return Rf_ScalarLogical(p != nullptr);
 }
 
@@ -237,40 +267,100 @@ void zflf_report_signals(void) {
     REprintf("%s\n", any ? "" : " none");
 }
 
-// zufuzz's region, through the accessor it registers for other packages,
-// registered with libFuzzer as one module. Nothing is registered when no
-// site is instrumented: libFuzzer then runs as the unguided baseline and
-// says so (design §4, "Unguided baseline").
+// -- which libFuzzer drives (Stage E3) ---------------------------------------
+//
+// The libFuzzer that runs the campaign is the one the global scope resolves
+// LLVMFuzzerRunDriver to: this package's own, or the preload
+// (preload_path(), zufuzz design §10, Configuration B) when one is ahead of
+// it. A target loaded later binds its sancov calls through that same scope,
+// so its counters go to that copy, and R's region must go there too. The
+// driver and both registration calls are taken from that object's own
+// handle: a sanitizer runtime loaded before it defines the registration
+// calls as weak no-ops (sanitizer_coverage_libcdep_new.cpp), and ELF
+// resolves a plain call to the first definition, so the counters went to
+// the sanitizer and libFuzzer saw no module (PR #16's ASan leg). dlsym() on
+// a handle searches that object first. On Linux this object is linked
+// -Bsymbolic (configure), so its own copy of libFuzzer keeps its globals to
+// itself while a preloaded copy drives: interposed, the two copies built
+// and destroyed one set of globals twice (a double free at exit, E3).
+typedef int (*run_driver_fn)(int *, char ***,
+                             int (*)(const uint8_t *, size_t));
 typedef void (*counters_init_fn)(uint8_t *, uint8_t *);
 typedef void (*pcs_init_fn)(const uintptr_t *, const uintptr_t *);
 
-// `name` as this shared object defines it, or `fallback`. A sanitizer
-// runtime defines the sancov registration calls too, as weak no-ops
-// (sanitizer_coverage_libcdep_new.cpp), and it is loaded before this
-// package: linked into R's executable under clang's ASan, libasan under
-// GCC's. ELF resolves a call to a default-visibility symbol through the
-// global scope, so the plain call registered the counters with the
-// sanitizer, which drops them, and libFuzzer saw no module (PR #16's ASan
-// leg). dlsym() on this object's own handle searches the object first.
-void *zflf_own_symbol(const char *name, void *fallback) {
+struct zflf_engine {
+    run_driver_fn run;
+    counters_init_fn counters_init;
+    pcs_init_fn pcs_init;
+    const char *path; // the object that defines them, or nullptr
+    bool own;         // this package's copy
+};
+
+// The object `addr` lies in, by its base address, and its path.
+bool zflf_object_of(const void *addr, const void **base, const char **path) {
     Dl_info info;
-    if (dladdr(reinterpret_cast<void *>(&zflf_own_symbol), &info) == 0 ||
-        info.dli_fname == nullptr) {
-        return fallback;
+    if (addr == nullptr || dladdr(addr, &info) == 0) {
+        return false;
     }
-    void *self = dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
-    if (self == nullptr) {
-        return fallback;
-    }
-    void *sym = dlsym(self, name);
-    dlclose(self);
-    return sym != nullptr ? sym : fallback;
+    *base = info.dli_fbase;
+    *path = info.dli_fname;
+    return true;
 }
+
+zflf_engine zflf_resolve_engine(void) {
+    zflf_engine e = {&LLVMFuzzerRunDriver, &__sanitizer_cov_8bit_counters_init,
+                     &__sanitizer_cov_pcs_init, nullptr, true};
+    const void *own_base = nullptr;
+    const char *own_path = nullptr;
+    if (!zflf_object_of(reinterpret_cast<void *>(&zflf_resolve_engine),
+                        &own_base, &own_path)) {
+        return e;
+    }
+    e.path = own_path;
+    const void *base = own_base;
+    const char *path = own_path;
+    void *global = zflf_global_lookup("LLVMFuzzerRunDriver");
+    if (global != nullptr && zflf_object_of(global, &base, &path) &&
+        base != own_base) {
+        e.own = false;
+        e.path = path;
+    }
+    void *handle = dlopen(e.path, RTLD_LAZY | RTLD_NOLOAD);
+    if (handle == nullptr) {
+        e.own = true;
+        e.path = own_path;
+        handle = dlopen(own_path, RTLD_LAZY | RTLD_NOLOAD);
+        if (handle == nullptr) {
+            return e;
+        }
+    }
+    void *run = dlsym(handle, "LLVMFuzzerRunDriver");
+    void *counters = dlsym(handle, "__sanitizer_cov_8bit_counters_init");
+    void *pcs = dlsym(handle, "__sanitizer_cov_pcs_init");
+    if (run != nullptr && counters != nullptr && pcs != nullptr) {
+        e.run = (run_driver_fn) run;
+        e.counters_init = (counters_init_fn) counters;
+        e.pcs_init = (pcs_init_fn) pcs;
+    } else {
+        e.own = true;
+        e.path = own_path;
+    }
+    // Neither object is unloaded while the process runs: one is this
+    // package, the other was preloaded.
+    dlclose(handle);
+    return e;
+}
+
+zflf_engine zflf_engine_used = {nullptr, nullptr, nullptr, nullptr, true};
 
 // The registered region, kept for the coverage sums (Stage E2).
 uint8_t *zflf_region = nullptr;
 size_t zflf_region_n = 0;
 
+// zufuzz's region, through the accessor it registers for other packages,
+// registered with the driving libFuzzer as one module. Nothing is
+// registered when no site is instrumented: libFuzzer then runs as the
+// unguided baseline and says so (design §4, "Unguided baseline").
 size_t zflf_register_region(void) {
     typedef void (*accessor_fn)(uint8_t **, uint8_t **);
     accessor_fn accessor =
@@ -297,13 +387,8 @@ size_t zflf_register_region(void) {
     for (size_t i = 0; i < n; i++) {
         pcs[2 * i] = (uintptr_t) (start + i);
     }
-    counters_init_fn counters_init = (counters_init_fn) zflf_own_symbol(
-        "__sanitizer_cov_8bit_counters_init",
-        (void *) &__sanitizer_cov_8bit_counters_init);
-    pcs_init_fn pcs_init = (pcs_init_fn) zflf_own_symbol(
-        "__sanitizer_cov_pcs_init", (void *) &__sanitizer_cov_pcs_init);
-    counters_init(start, end);
-    pcs_init(pcs, pcs + 2 * n);
+    zflf_engine_used.counters_init(start, end);
+    zflf_engine_used.pcs_init(pcs, pcs + 2 * n);
     return n;
 }
 
@@ -460,9 +545,253 @@ void zflf_update_coverage(void) {
     }
 }
 
+// -- the startup check (Stage E3) -------------------------------------------
+//
+// zufuzz design §10, "Verification": libFuzzer prints `INFO: Loaded N
+// modules (M inline 8-bit counters)` from its Fuzzer constructor, inside the
+// driver and before the first input, and native coverage is present only
+// if M exceeds R's own sites. Only the process can read its own line, and
+// only libFuzzer's documented interface is used, so the bridge reads what
+// libFuzzer writes: while the check is on, fd 2 is a pipe whose reader
+// thread copies every byte to the real stderr at once and keeps the first
+// 64 KiB. At the first input (the main thread, in the callback) fd 2 is put
+// back and the reader joined, so nothing is reordered, and the line is
+// judged. The reader never calls R.
+//
+// The check is on only when a sanitized configuration is in use: a
+// sanitizer runtime is in the process, or a libFuzzer other than this
+// package's drives (a preload). Off in a -fork, -jobs, -workers, -merge,
+// -set_cover_merge, -minimize_crash or -cleanse_crash parent, which never
+// runs an input (each re-executed child checks itself), and under a
+// -close_fd_mask with bit 2, where libFuzzer keeps its own copy of fd 2.
+// A driver that exits before any input is judged from an atexit handler; a
+// libFuzzer _Exit() before the first input (only its "PC tables" size
+// error) can lose what the reader had not yet copied.
+
+struct zflf_tee_state {
+    bool active = false;
+    int saved = -1;
+    int read_end = -1;
+    pthread_t reader;
+    char text[65536];
+    size_t used = 0;
+};
+zflf_tee_state zflf_tee;
+bool zflf_check_pending = false;
+
+void *zflf_tee_reader(void *) {
+    char buf[4096];
+    for (;;) {
+        ssize_t got = read(zflf_tee.read_end, buf, sizeof buf);
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got <= 0) {
+            break;
+        }
+        for (ssize_t off = 0; off < got;) {
+            ssize_t put = write(zflf_tee.saved, buf + off, (size_t) (got - off));
+            if (put < 0 && errno == EINTR) {
+                continue;
+            }
+            if (put <= 0) {
+                break;
+            }
+            off += put;
+        }
+        size_t room = sizeof zflf_tee.text - 1 - zflf_tee.used;
+        size_t keep = (size_t) got < room ? (size_t) got : room;
+        memcpy(zflf_tee.text + zflf_tee.used, buf, keep);
+        zflf_tee.used += keep;
+    }
+    return nullptr;
+}
+
+bool zflf_tee_start(void) {
+    int fds[2];
+    fflush(stderr);
+    if (pipe(fds) != 0) {
+        return false;
+    }
+    zflf_tee.saved = dup(STDERR_FILENO);
+    if (zflf_tee.saved < 0 || dup2(fds[1], STDERR_FILENO) < 0) {
+        if (zflf_tee.saved >= 0) {
+            close(zflf_tee.saved);
+        }
+        close(fds[0]);
+        close(fds[1]);
+        return false;
+    }
+    close(fds[1]);
+    zflf_tee.read_end = fds[0];
+    zflf_tee.used = 0;
+    if (pthread_create(&zflf_tee.reader, nullptr, zflf_tee_reader, nullptr) !=
+        0) {
+        dup2(zflf_tee.saved, STDERR_FILENO);
+        close(zflf_tee.saved);
+        close(zflf_tee.read_end);
+        return false;
+    }
+    zflf_tee.active = true;
+    return true;
+}
+
+// Puts fd 2 back; the pipe's last writer closes with it, so the reader
+// copies what is left and ends.
+void zflf_tee_stop(void) {
+    if (!zflf_tee.active) {
+        return;
+    }
+    zflf_tee.active = false;
+    fflush(stderr);
+    dup2(zflf_tee.saved, STDERR_FILENO);
+    pthread_join(zflf_tee.reader, nullptr);
+    close(zflf_tee.read_end);
+    close(zflf_tee.saved);
+    zflf_tee.text[zflf_tee.used] = '\0';
+}
+
+// N and M from libFuzzer's line in `text`; 0 and 0 when it printed none
+// (no module at all).
+void zflf_loaded_line(const char *text, size_t *modules, size_t *counters) {
+    *modules = 0;
+    *counters = 0;
+    for (const char *p = strstr(text, "INFO: Loaded "); p != nullptr;
+         p = strstr(p + 1, "INFO: Loaded ")) {
+        size_t n = 0, m = 0;
+        if (sscanf(p, "INFO: Loaded %zu modules (%zu inline 8-bit counters)",
+                   &n, &m) == 2) {
+            *modules = n;
+            *counters = m;
+            return;
+        }
+    }
+}
+
+// Whether `path` is the running program, R's executable.
+bool zflf_is_executable(const char *path) {
+    char exe[PATH_MAX];
+    char obj[PATH_MAX];
+    if (path == nullptr || realpath(path, obj) == nullptr) {
+        return false;
+    }
+#if defined(__APPLE__)
+    char raw[PATH_MAX];
+    uint32_t size = sizeof raw;
+    if (_NSGetExecutablePath(raw, &size) != 0 || realpath(raw, exe) == nullptr) {
+        return false;
+    }
+#else
+    if (realpath("/proc/self/exe", exe) == nullptr) {
+        return false;
+    }
+#endif
+    return strcmp(exe, obj) == 0;
+}
+
+// Why no native counter reached the driving libFuzzer: where the global
+// scope, which a target loaded later binds through, puts the registration
+// call.
+void zflf_explain_no_counters(void) {
+    void *init = zflf_global_lookup("__sanitizer_cov_8bit_counters_init");
+    const void *base = nullptr;
+    const char *path = nullptr;
+    const void *driver_base = nullptr;
+    const char *driver_path = nullptr;
+    bool known = zflf_object_of(init, &base, &path);
+    if (known &&
+        zflf_object_of(reinterpret_cast<void *>(zflf_engine_used.run),
+                       &driver_base, &driver_path) &&
+        base == driver_base) {
+        fprintf(stderr,
+                "WARNING: zufuzz: no native counters appeared: no target "
+                "built with -fsanitize=fuzzer-no-link was loaded before "
+                "fuzz() (zufuzz design §10)\n");
+        return;
+    }
+    bool from_exe = known && zflf_is_executable(path);
+    if (from_exe) {
+        fprintf(stderr,
+                "WARNING: zufuzz: no native counters appeared: R's executable "
+                "%s defines the sancov callbacks (a sanitizer runtime linked "
+                "into R), ahead of any preload, so a target's counters cannot "
+                "reach libFuzzer in this R (zufuzz design §10)\n",
+                path != nullptr ? path : "");
+    } else {
+        fprintf(stderr,
+                "WARNING: zufuzz: no native counters appeared: a target's "
+                "sancov callbacks resolve to %s, ahead of libFuzzer; preload "
+                "zufuzz.libfuzzer::preload_path() ahead of the sanitizer "
+                "runtime (LD_PRELOAD=<preload>:<runtime>, "
+                "ASAN_OPTIONS=verify_asan_link_order=0) (zufuzz design §10)\n",
+                known && path != nullptr ? path : "(nowhere)");
+    }
+}
+
+// The check itself, once: what libFuzzer reported against R's own sites.
+void zflf_check_counters(void) {
+    if (!zflf_check_pending) {
+        return;
+    }
+    zflf_check_pending = false;
+    zflf_tee_stop();
+    size_t modules = 0, counters = 0;
+    zflf_loaded_line(zflf_tee.text, &modules, &counters);
+    size_t r_modules = zflf_region_n > 0 ? 1 : 0;
+    size_t native = counters > zflf_region_n ? counters - zflf_region_n : 0;
+    size_t native_modules = modules > r_modules ? modules - r_modules : 0;
+    fprintf(stderr,
+            "INFO: zufuzz: native counters: %zu in %zu modules (R sites: "
+            "%zu)\n",
+            native, native_modules, zflf_region_n);
+    if (native == 0) {
+        zflf_explain_no_counters();
+    }
+    fflush(stderr);
+}
+
+void zflf_check_at_exit(void) { zflf_check_counters(); }
+
+// A sanitizer runtime in the process, by symbols every ASan and UBSan
+// runtime defines.
+bool zflf_sanitizer_present(void) {
+    return zflf_global_lookup("__asan_init") != nullptr ||
+           zflf_global_lookup("__sanitizer_set_death_callback") != nullptr;
+}
+
+// The last value of `-name=` in argv, or `fallback`: libFuzzer's flags are
+// last-wins.
+long zflf_flag(int argc, char **argv, const char *name, long fallback) {
+    size_t len = strlen(name);
+    long value = fallback;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (a[0] == '-' && strncmp(a + 1, name, len) == 0 &&
+            a[1 + len] == '=') {
+            value = strtol(a + 2 + len, nullptr, 10);
+        }
+    }
+    return value;
+}
+
+// Whether this process will run inputs itself (see above).
+bool zflf_runs_inputs(int argc, char **argv) {
+    static const char *parents[] = {"fork",          "jobs",
+                                    "workers",       "merge",
+                                    "set_cover_merge", "minimize_crash",
+                                    "cleanse_crash", "help"};
+    for (const char *flag : parents) {
+        if (zflf_flag(argc, argv, flag, 0) > 0) {
+            return false;
+        }
+    }
+    return (zflf_flag(argc, argv, "close_fd_mask", 0) & 2) == 0;
+}
+
 // libFuzzer's user callback (design §4, "In-process"). Returns 0, or does
 // not return.
 int zflf_callback(const uint8_t *data, size_t size) {
+    zflf_check_counters();
     zflf_input in = {data, size};
     zflf_escaped = false;
     SEXP out = R_UnwindProtect(zflf_guarded_input, &in, zflf_on_unwind,
@@ -529,6 +858,7 @@ SEXP zflf_run_driver(SEXP argv_, SEXP run_input_, SEXP coverage_) {
     R_PreserveObject(zflf_call);
     UNPROTECT(2);
 
+    zflf_engine_used = zflf_resolve_engine();
     zflf_register_region();
     if (coverage_ != R_NilValue) {
         // Never freed, like the PC table: the driver does not return.
@@ -545,10 +875,27 @@ SEXP zflf_run_driver(SEXP argv_, SEXP run_input_, SEXP coverage_) {
     }
     zflf_reset_signals();
     zflf_report_signals();
+    if (!zflf_engine_used.own) {
+        typedef const char *(*info_fn)(void);
+        info_fn info = (info_fn) zflf_global_lookup("zufuzz_preload_info");
+        REprintf("INFO: zufuzz: libFuzzer from the preload %s (%s)\n",
+                 zflf_engine_used.path,
+                 info != nullptr ? info() : "not zufuzz.libfuzzer's preload");
+    }
     zflf_started = true;
 
+    bool requested = !zflf_engine_used.own || zflf_sanitizer_present();
+    if (requested && zflf_runs_inputs(argc, argv)) {
+        fflush(nullptr);
+        if (zflf_tee_start()) {
+            zflf_check_pending = true;
+            atexit(zflf_check_at_exit);
+        }
+    }
+
     fflush(nullptr);
-    int rc = LLVMFuzzerRunDriver(&argc, &argv, zflf_callback);
+    int rc = zflf_engine_used.run(&argc, &argv, zflf_callback);
+    zflf_check_counters();
     fflush(nullptr);
     return Rf_ScalarInteger(rc);
 }

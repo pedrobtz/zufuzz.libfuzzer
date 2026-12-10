@@ -1,22 +1,36 @@
-# Gate A's outcome comparison (tests/testthat/test-gate-a.R) on the
-# installed package, for tools/ci/platform.sh. Fails on a failure, and on a
-# skip other than the ASan half's on a platform that is not Linux: a
-# campaign test that skipped would be a platform left unchecked.
+# Gate A's outcome comparison (tests/testthat/test-gate-a.R) and Stage
+# E3's Configuration B (tests/testthat/test-preload.R) on the installed
+# package, for tools/ci/platform.sh. Fails on a failure, and on a skip the
+# platform does not excuse: the ASan half and Configuration B off Linux,
+# the macOS SIP test off macOS, and the sanitizer-runtime test, which only
+# a sanitizer job's R can run. A campaign test that skipped would be a
+# platform left unchecked.
 res <- as.data.frame(testthat::test_dir(
   "tests/testthat",
-  filter = "gate-a|helper-harness",
+  filter = "gate-a|helper-harness|preload",
   package = "zufuzz.libfuzzer",
   load_package = "installed",
   reporter = "summary",
   stop_on_failure = FALSE
 ))
 linux <- identical(Sys.info()[["sysname"]], "Linux")
+sanitizer_only <- paste(
+  "in an R with a sanitizer runtime, the check names where the",
+  "callbacks went"
+)
 allowed <- if (linux) {
-  character()
+  c(
+    sanitizer_only,
+    "on macOS, SIP removes DYLD_INSERT_LIBRARIES before R starts"
+  )
 } else {
   c(
     grep("ASan preloaded", res$test, value = TRUE, fixed = TRUE),
-    "Gate A's ASan preload is a sanitizer runtime in the child, and only there"
+    "Gate A's ASan preload is a sanitizer runtime in the child, and only there",
+    sanitizer_only,
+    "with the preload, a target's counters reach libFuzzer",
+    "without the preload, ASan keeps the counters and the check says so",
+    "with the preload and no instrumented target, the check says so"
   )
 }
 bad_skip <- res$skipped & !(res$test %in% allowed)

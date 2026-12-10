@@ -178,6 +178,51 @@ into zufuzz's design when it next changes:
   `driver_argv()` puts it right after argv[0], so a user's later
   `-detect_leaks=1` still wins. To be carried into zufuzz's §4 and §10.
 
+- **The preload is libFuzzer and a small R-free glue, linked to no
+  sanitizer, preloaded ahead of the target compiler's ASan runtime with
+  `verify_asan_link_order=0`** (E3, 2026-12-10): one object then serves
+  GCC's and clang's runtimes, where an Atheris-style merge of clang's static
+  archive would tie the install to one clang and serve no GCC target; the
+  check is safe to turn off because the preload defines nothing ASan
+  intercepts (`test-preload.R`). Measured in an Ubuntu 24.04 container
+  (stock R, clang 18): the runtime first keeps the trap (one module, R's),
+  the preload first without the option makes ASan die at startup. Recorded
+  in zufuzz's design §10 by pedrobtz/zufuzz#108.
+- **The package's object is linked `-Bsymbolic` on Linux, and the bridge
+  drives the libFuzzer the global scope resolves** (E3, 2026-12-10):
+  without it the package's copy of libFuzzer and the preload's built and
+  destroyed one set of globals twice (an ASan double free at exit), and a
+  target registered with the preload's copy while the package's ran. The
+  bridge takes `LLVMFuzzerRunDriver` from the main program's handle and
+  the driver and both registration calls from that object's own handle
+  (the Gate A rule, generalised); not through `RTLD_DEFAULT`, which glibc
+  resolves in the caller's scope, the object itself first under
+  `-Bsymbolic`, so it always answered with the package's own copy.
+- **The startup check reads libFuzzer's line through a pipe on fd 2**
+  (E3, 2026-12-10): only the process can read its own line, and the
+  bridge uses libFuzzer's documented interface only. On when a sanitizer
+  runtime is in the process or a preload drives; off in a parent that runs
+  no input (`-fork`, `-jobs`, `-workers`, `-merge`, `-set_cover_merge`,
+  `-minimize_crash`, `-cleanse_crash`, `-help`) and under a
+  `-close_fd_mask` with bit 2. The reader copies every byte to stderr at
+  once; fd 2 is put back at the first input (or at exit) and the reader
+  joined, so nothing is reordered. A libFuzzer `_Exit()` before the first
+  input (only its "PC tables" size error) can lose what the reader had not
+  copied.
+- **`preload_path()` takes no argument** (E3, 2026-12-10), as
+  `atheris.path()` and Ruzzy's `ASAN_PATH`: the right runtime is the target
+  compiler's, which R cannot know. `src/install.libs.R` installs the
+  object under `preload/`; a missing one is `zufuzz_libfuzzer_no_preload`.
+- **Configuration A on a clang-built R cannot get native counters**
+  (E3, 2026-12-10): the static runtime in R's executable comes before any
+  preload, so the check names the executable instead. zufuzz's §10 said
+  the preload "works there too"; corrected there by pedrobtz/zufuzz#108,
+  with Stage 10's image as the evidence still to come.
+- **On macOS, SIP removes `DYLD_INSERT_LIBRARIES`** before R starts
+  (Rscript starts R through `/bin/sh`): recorded by `test-preload.R` on
+  the macOS legs and locally (2026-12-10), not worked around. macOS builds
+  the object (`-dynamiclib`); Configuration B is Linux's.
+
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying
 [s1]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#second--third-revision-the-packaging

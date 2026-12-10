@@ -15,6 +15,9 @@
 #      builds libFuzzer with hidden visibility, so none of its fuzzer::
 #      internals is in the dynamic table, where a vendored build exports
 #      hundreds.
+#   3. Each build installs the preload object (Stage E3, preload_path())
+#      beside it, with the same interface from the same libFuzzer, and the
+#      package's object is linked -Bsymbolic (configure).
 #
 # Each build is installed into a library of its own and its driver called
 # once (-help=1), so the archive is shown to work, not only to link.
@@ -54,6 +57,22 @@ check_interface() {
   done
   if grep -q '^main ' "$WORK/dyn.txt"; then fail "$1 defines main"; fi
   echo "ok: LLVMFuzzerRunDriver and __sanitizer_cov_8bit_counters_init defined, no main"
+}
+
+# check_preload <label>: the preload installed by that build defines the
+# interface, from the same libFuzzer as the package's object, and needs no
+# libR; the package's object is -Bsymbolic (DT_FLAGS SYMBOLIC).
+check_preload() {
+  pre="$WORK/$1/zufuzz.libfuzzer/preload/zufuzz_preload.so"
+  [ -f "$pre" ] || fail "$1: no preload object at $pre"
+  check_interface "$pre"
+  [ "$(linked_from "$pre")" = "$2" ] || fail "$1: the preload's FuzzerDriver is not the $2 one"
+  if objdump -p "$pre" | grep NEEDED | grep -q 'libR\.'; then
+    fail "$1: the preload needs libR"
+  fi
+  objdump -p "$WORK/$1/zufuzz.libfuzzer/libs/zufuzz.libfuzzer.so" |
+    grep -Eq 'SYMBOLIC|FLAGS +.*SYMBOLIC' || fail "$1: the package's object is not -Bsymbolic"
+  echo "ok: preload object from the $2 libFuzzer, no libR; package object -Bsymbolic"
 }
 
 # linked_from <so>: "archive" or "vendored", from FuzzerDriver's file
@@ -97,6 +116,7 @@ check_interface "$so"
 n=$(exported_internals "$so")
 [ "$n" -gt 0 ] || fail "gcc: no fuzzer:: symbol exported, unlike a vendored build"
 echo "ok: vendored objects (FuzzerDriver.cpp), $n fuzzer:: symbols exported"
+check_preload gcc vendored
 WANT_SOURCE=vendored driver gcc
 
 # 1b. GCC with the warnings CRAN's Linux flavours turn on.
@@ -115,5 +135,6 @@ check_interface "$so"
 n=$(exported_internals "$so")
 [ "$n" = 0 ] || fail "clang-archive: $n fuzzer:: symbols exported, as only a vendored build does"
 echo "ok: the archive's objects (FuzzerDriver.cpp.o), no fuzzer:: symbol exported"
+check_preload clang-archive archive
 WANT_SOURCE=external driver clang-archive
 echo "all Linux build checks passed"

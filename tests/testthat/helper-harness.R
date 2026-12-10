@@ -453,3 +453,119 @@ asan_preload_why <- function() {
   }
   NA_character_
 }
+
+# -- the preload (Stage E3) ---------------------------------------------------
+
+# Configuration B's pieces on this machine, or the reason they are missing:
+# clang with -fsanitize=fuzzer-no-link and its shared ASan runtime, on Linux,
+# in an R with no sanitizer runtime of its own. With
+# ZUFLF_PRELOAD_TEST=required (tools/ci/platform.sh on Ubuntu) a missing
+# piece is an error, so the configuration cannot go missing silently.
+config_b <- local({
+  found <- NULL
+  function() {
+    if (is.null(found)) {
+      found <<- config_b_find()
+    }
+    if (is.character(found)) {
+      if (identical(Sys.getenv("ZUFLF_PRELOAD_TEST"), "required")) {
+        stop("ZUFLF_PRELOAD_TEST=required, but ", found)
+      }
+      testthat::skip(found)
+    }
+    found
+  }
+})
+
+config_b_find <- function() {
+  if (!identical(Sys.info()[["sysname"]], "Linux")) {
+    return("Configuration B (LD_PRELOAD) is Linux's")
+  }
+  clang <- Sys.which("clang")
+  if (!nzchar(clang)) {
+    return("no clang to build a target with -fsanitize=fuzzer-no-link")
+  }
+  if (child_sanitized()) {
+    return("R already has a sanitizer runtime (a sanitizer job)")
+  }
+  runtime <- trimws(suppressWarnings(system2(
+    clang,
+    paste0(
+      "-print-file-name=libclang_rt.asan-",
+      Sys.info()[["machine"]],
+      ".so"
+    ),
+    stdout = TRUE,
+    stderr = FALSE
+  ))[1L])
+  if (is.na(runtime) || !startsWith(runtime, "/") || !file.exists(runtime)) {
+    return("clang has no shared ASan runtime (libclang-rt-<v>-dev)")
+  }
+  dir <- tempfile("zflf-asan-target-")
+  dir.create(dir)
+  target <- file.path(dir, "native-asan.so")
+  res <- processx::run(
+    clang,
+    c(
+      "-shared",
+      "-fPIC",
+      "-g",
+      "-O1",
+      "-fno-omit-frame-pointer",
+      "-fsanitize=address,fuzzer-no-link",
+      paste0("-I", R.home("include")),
+      fixture("native-asan.c"),
+      "-o",
+      target
+    ),
+    error_on_status = FALSE
+  )
+  if (res$status != 0L) {
+    return(paste("clang cannot build the target:", res$stderr))
+  }
+  symbolizer <- Sys.which(c("llvm-symbolizer", "llvm-symbolizer-18"))
+  symbolizer <- symbolizer[nzchar(symbolizer)]
+  list(
+    runtime = normalizePath(runtime),
+    target = target,
+    symbolizer = if (length(symbolizer)) unname(symbolizer[[1L]]) else NA
+  )
+}
+
+# The environment of a campaign under Configuration B (zufuzz design §10):
+# `preload` ahead of clang's ASan runtime, or the runtime alone when it is
+# NULL, with zufuzz's documented ASan options and the link-order check off.
+config_b_env <- function(b, preload = preload_path(), target = TRUE) {
+  env <- c(
+    LD_PRELOAD = paste(c(preload, b$runtime), collapse = ":"),
+    ASAN_OPTIONS = paste0(
+      "detect_leaks=0:alloc_dealloc_mismatch=0:",
+      "allocator_may_return_null=1:abort_on_error=1:",
+      "verify_asan_link_order=0"
+    )
+  )
+  if (target) {
+    env[["ZUFLF_TEST_ASAN_TARGET"]] <- b$target
+  }
+  if (!is.na(b$symbolizer)) {
+    env[["ASAN_SYMBOLIZER_PATH"]] <- b$symbolizer
+  }
+  env
+}
+
+# N and M of libFuzzer's own `INFO: Loaded N modules (M inline 8-bit
+# counters)` line, c(0, 0) when it printed none, and the fixture's R sites.
+loaded_line <- function(stderr) {
+  line <- log_line(stderr, "^INFO: Loaded [0-9]+ modules ")
+  nm <- if (is.na(line)) {
+    c(0, 0)
+  } else {
+    as.numeric(regmatches(line, gregexpr("[0-9]+", line))[[1L]][1:2])
+  }
+  sites <- log_line(stderr, "^zufuzz fixture: sites ")
+  c(
+    modules = nm[[1L]],
+    counters = nm[[2L]],
+    sites = as.numeric(sub(".* sites ", "", sites))
+  )
+}

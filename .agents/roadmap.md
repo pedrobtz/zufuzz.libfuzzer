@@ -39,7 +39,7 @@ These come from zufuzz's roadmap and hold for every stage:
 | E1 | [Bridge: driver, artifacts, signals, unwind](#stage-e1--bridge-driver-artifacts-signals-unwind) | full | [#3](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/3) | [#16](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/16) | 2026-12-09 |
 | E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | [#18](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/18) | 2026-12-09 |
 | A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | [#19](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/19) | 2026-12-10 |
-| E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | | |
+| E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | | 2026-12-10 |
 | E4 | [Assurance](#stage-e4--assurance) | quick | [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7) | | |
 | E5 | [Full CI](#stage-e5--full-ci) | full | [#8](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/8) | | |
 | E6 | [v0.1.0 readiness](#stage-e6--v010-readiness) | full | [#9](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/9) | | |
@@ -379,7 +379,9 @@ sub-issue of
 **Depends on.** Gate A.
 
 **CI.** `quick`. The sanitized evidence is zufuzz's Docker image (zufuzz
-Stage 10), not a leg here.
+Stage 10), not a leg here. Changed 2026-12-10: Configuration B's
+evidence is the Ubuntu job of `platforms.yaml` here, in the quick
+profile; the image is Stage 10's (deviation below).
 
 **Goal.** A target package built with sanitizers can be fuzzed under the
 companion on stock R, with libFuzzer's sancov definitions ahead of the ASan
@@ -402,17 +404,62 @@ runtime's.
 - Symbol order: with the preload, the target's callbacks bind to
   libFuzzer's definitions, shown by `M` exceeding the R site count in the
   startup line; zufuzz Stage 10's companion-path criteria in the Docker
-  image.
+  image. Since 2026-12-10: in `tests/testthat/test-preload.R` on the
+  Ubuntu job of `platforms.yaml`, required there; the image is Stage 10's.
 - The startup check warns when a sanitized configuration was requested and
   no native counters appeared, in `tests/testthat/test-preload.R`.
 
 **Exit criteria.**
 
 - zufuzz Stage 10's companion-path criteria pass in the Docker image.
+  **Moved (2026-12-10) to zufuzz Stage 10's completion**, see the
+  deviation below.
+- Configuration B in this package's CI (replaces the criterion above
+  here): on the Ubuntu job of `platforms.yaml`, quick profile, stock R
+  with the preload ahead of clang's ASan runtime and a clang
+  `-fsanitize=address,fuzzer-no-link` target gives libFuzzer two modules
+  and more counters than R's sites, a `crash-` artifact of the heap
+  overflow, and the same `SUMMARY:` line on the artifact's replay.
 - `preload_path()` tests pass on the quick profile and were seen to fail.
 
 **Design.** zufuzz [§10 Two ways to get a sanitized R process][d10cfg],
 [§10 The symbol-resolution trap][d10trap].
+
+**Deviation (2026-12-10).** E3's Docker criterion moves to zufuzz Stage
+10's completion: the image is zufuzz's full-tier reference environment,
+can be built only in CI (rocker is amd64-only), and installs the
+companion's preload from `main`, so it is built after E3 merges. E3 shows
+Configuration B with quick-tier evidence here instead. Decided by a
+sub-agent asked to weigh the circular dependency, CI cost and the
+roadmaps' intent; zufuzz's roadmap (Stage 10's status, companion E3)
+records the same in pedrobtz/zufuzz#108. The "Symbol order" test's oracle
+is the same line, read from the child on the Ubuntu leg rather than in the
+image. zufuzz's `fuzz_file(env =)` work item landed there first (#108):
+it judges a preloaded child, and passes `LD_PRELOAD` on as
+`DYLD_INSERT_LIBRARIES` on macOS.
+
+**Result (2026-12-10).**
+
+- **Symbol order** (`test-preload.R`, an Ubuntu 24.04 container with
+  stock R 4.3.3 and clang 18, then `platforms.yaml`): with
+  `LD_PRELOAD=<preload>:libclang_rt.asan-x86_64.so`, libFuzzer reported
+  `Loaded 2 modules (12 inline 8-bit counters)` against 5 R sites, and
+  found the target's heap overflow on its seed; ASan alone gave `Loaded 1
+  modules (5 ...)`, the runtime first the same, and the preload first
+  without `verify_asan_link_order=0` stopped ASan at startup.
+- **Found and fixed on the way:** with both copies of libFuzzer in the
+  process (the preload's and the package's), interposition made the
+  package's constructors and destructors act on the preload's globals: an
+  ASan double free at exit. Linking the package `-Bsymbolic` fixed it, and
+  then the bridge had to drive the preload's copy explicitly, through the
+  main program's handle, since `RTLD_DEFAULT` from a `-Bsymbolic` object
+  finds that object first (design, 2026-12-10).
+- **macOS**: `DYLD_INSERT_LIBRARIES` is removed by SIP before R starts, as
+  expected; the preload does not drive (`test-preload.R`, macOS legs).
+- **Configuration A on a clang-built R** cannot get native counters (the
+  static runtime in R's executable precedes any preload); the startup
+  check says so in the sanitizer jobs (`test-preload.R`'s sanitizer-only
+  test). zufuzz's §10 is corrected in #108.
 
 ## Stage E4 — Assurance
 
