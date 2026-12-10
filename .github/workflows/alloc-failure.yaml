@@ -1,0 +1,49 @@
+# Fails each allocation tools/alloc-exercise.R makes once the package is
+# loaded, one per run (Stage E4, #13): the bridge's probes and
+# zflf_run_driver()'s argv, PC table and coverage sums (src/bridge.cpp),
+# with R's own allocations on those paths. The sweep restarts R once per
+# allocation, so it runs weekly and on demand
+# (`gh workflow run alloc-failure.yaml --ref <branch>`), and on a pull
+# request that changes this file or the workload.
+#
+# expect-pattern: an injected failure must surface as the bridge's own
+# "zufuzz.libfuzzer: cannot allocate", or as R's allocation error, matched
+# by its wording. target-pattern counts the failures that reached the
+# bridge's own allocations; min-target-hits is the number of them the
+# workload makes (argv's calloc, its three strdup()s, the PC table and the
+# sums), so a sweep that stops reaching one goes red.
+#
+# exempt-callers: libstdc++, whose operator new is the only allocator
+# libFuzzer's driver uses on the -help=1 path; a failed one throws
+# std::bad_alloc through libFuzzer's frames to std::terminate(), and
+# src/libfuzzer/ is never patched (design, 2026-12-10). The bridge itself
+# allocates with calloc() and strdup(), never new, so all of it is swept.
+# R's own crashes under a failed allocation (TRE's regexec(), gzfile()) are
+# listed apart by ignore-crash-pattern, matched on the top R frame.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/alloc-failure.yaml
+      - tools/alloc-exercise.R
+  schedule:
+    - cron: "41 5 * * 6"
+  workflow_dispatch:
+
+name: alloc-failure
+
+permissions:
+  contents: read
+
+jobs:
+  alloc-failure:
+    uses: pedrobtz/r-actions/.github/workflows/alloc-failure.yml@v1
+    with:
+      run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R
+      baseline-run: R_ENABLE_JIT=0 Rscript -e 'suppressPackageStartupMessages(library(zufuzz.libfuzzer))'
+      max-allocations: 8000
+      expect-pattern: "alloc-exercise: [A-Za-z/_]*error[A-Za-z/_]*: (zufuzz.libfuzzer: cannot allocate|.*cannot allocate (vector|memory block|[0-9]+ bytes)|.*[Cc]ould not (re-)?allocate|.*memory exhausted|.*out of virtual memory|.*Cannot allocate memory|.*Out of memory)"
+      target-pattern: "alloc-exercise: simpleError/error/condition: zufuzz.libfuzzer: cannot allocate"
+      min-target-hits: 6
+      exempt-callers: "libstdc++"
+      ignore-crash-pattern: "^ 1: (grepl?|sub|gsub|regexpr|gregexpr|regexec|strsplit|gzfile)\\("
+      timeout-minutes: 150
