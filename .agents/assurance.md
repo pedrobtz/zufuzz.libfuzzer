@@ -70,7 +70,7 @@ One row per boundary the package crosses. An oracle knows the answer:
 | the preload object (`preload_path()`), loaded into every process a run starts | `nm`: libFuzzer's interface and the glue defined, none of the functions ASan intercepts, no R symbol referenced, no libR needed (objdump / otool); `libfuzzer.yaml` for the vendored and the clang-archive builds | tests/testthat/test-preload.R; tools/ci/libfuzzer-linux.sh |
 | a sanitized target's counters, through the preload (Configuration B) | libFuzzer's own `INFO: Loaded N modules (M inline 8-bit counters)` line in the child against the fixture's R site count: two modules and M above the sites with the preload ahead of clang's ASan runtime, one module and M equal to them without it; ASan's `SUMMARY:` line of the overflow, the same on the artifact's replay | tests/testthat/test-preload.R (platforms.yaml, Ubuntu, required) |
 | the startup check's report | libFuzzer's Loaded line in the same stderr: the bridge's native count is M minus the sites, and its warning names where the global scope resolves the sancov registration (the ASan runtime, or the driving libFuzzer when no target is instrumented) | tests/testthat/test-preload.R |
-| `DYLD_INSERT_LIBRARIES` on macOS | the outcome recorded, not worked around: SIP removes it before R starts, so the preload does not drive | tests/testthat/test-preload.R (macOS legs) |
+| `DYLD_INSERT_LIBRARIES` on macOS | the outcome recorded, not worked around, with SIP's state in the log: with SIP on the preload does not drive (removed before R starts); either way the campaign runs to its budget | tests/testthat/test-preload.R (macOS legs) |
 <!-- markdownlint-enable MD013 -->
 
 ## Objects

@@ -21,7 +21,7 @@ sanitizer_only <- paste(
 allowed <- if (linux) {
   c(
     sanitizer_only,
-    "on macOS, SIP removes DYLD_INSERT_LIBRARIES before R starts"
+    "on macOS, what DYLD_INSERT_LIBRARIES does is recorded"
   )
 } else {
   c(

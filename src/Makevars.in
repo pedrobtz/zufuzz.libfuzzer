@@ -19,8 +19,13 @@ all: $(SHLIB) $(PRELOAD)
 preload.o: preload.cpp
 	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) '-DZFLF_PRELOAD_INFO="@ZUFUZZ_PRELOAD_INFO@"' -c preload.cpp -o $@
 
+# Linked with the flags the objects were compiled with, and R's LDFLAGS, so
+# that whatever instrumented them comes along: --coverage pulls libgcov in
+# (covr; without it every process the preload reached failed on an
+# undefined __gcov symbol), -flto links bitcode, -fsanitize= the runtime's
+# interface.
 $(PRELOAD): preload.o $(LIBFUZZER_OBJECTS)
-	$(CXX) @ZUFUZZ_PRELOAD_LDFLAGS@ -o $@ preload.o $(LIBFUZZER_OBJECTS) @ZUFUZZ_LIBS@ @ZUFUZZ_PRELOAD_LIBS@
+	$(CXX) $(ALL_CXXFLAGS) $(LDFLAGS) @ZUFUZZ_PRELOAD_LDFLAGS@ -o $@ preload.o $(LIBFUZZER_OBJECTS) @ZUFUZZ_LIBS@ @ZUFUZZ_PRELOAD_LIBS@
 
 # FuzzerTracePC.cpp defines the sancov callbacks, and GCC 15 under any
 # -fsanitize= (the sanitizer jobs) declares __sanitizer_cov_trace_switch as

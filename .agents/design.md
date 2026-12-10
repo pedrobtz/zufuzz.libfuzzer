@@ -219,9 +219,11 @@ into zufuzz's design when it next changes:
   the preload "works there too"; corrected there by pedrobtz/zufuzz#108,
   with Stage 10's image as the evidence still to come.
 - **On macOS, SIP removes `DYLD_INSERT_LIBRARIES`** before R starts
-  (Rscript starts R through `/bin/sh`): recorded by `test-preload.R` on
-  the macOS legs and locally (2026-12-10), not worked around. macOS builds
-  the object (`-dynamiclib`); Configuration B is Linux's.
+  (Rscript starts R through `/bin/sh`): seen locally with SIP enabled
+  (2026-12-10), not worked around. `test-preload.R` records the outcome
+  and SIP's state on each macOS leg (GitHub's runners do not report SIP
+  enabled), and asserts it only where SIP is on. macOS builds the object
+  (`-dynamiclib`); Configuration B is Linux's.
 
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying

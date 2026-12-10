@@ -11,7 +11,7 @@
 #      Ubuntu, a clang -fsanitize=address,fuzzer-no-link target under the
 #      preload ahead of clang's ASan runtime, required there
 #      (ZUFLF_PRELOAD_TEST), with clang and its runtime installed below; on
-#      macOS, that SIP removes DYLD_INSERT_LIBRARIES.
+#      macOS, what DYLD_INSERT_LIBRARIES does, recorded with SIP's state.
 #   2. Full profile: tools/gate-a/memory.R, N consecutive escaped errors
 #      under -fork=1 -ignore_crashes=1, failing if the parent's memory
 #      grows beyond what libFuzzer accounts for. N is 10 000 on Ubuntu, and

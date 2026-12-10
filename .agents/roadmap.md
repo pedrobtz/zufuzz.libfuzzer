@@ -454,8 +454,11 @@ it judges a preloaded child, and passes `LD_PRELOAD` on as
   then the bridge had to drive the preload's copy explicitly, through the
   main program's handle, since `RTLD_DEFAULT` from a `-Bsymbolic` object
   finds that object first (design, 2026-12-10).
-- **macOS**: `DYLD_INSERT_LIBRARIES` is removed by SIP before R starts, as
-  expected; the preload does not drive (`test-preload.R`, macOS legs).
+- **macOS**: with SIP enabled (a maintainer's macOS 15), SIP removes
+  `DYLD_INSERT_LIBRARIES` before R starts, as expected, and the preload
+  does not drive. GitHub's macOS runners do not report SIP enabled;
+  `test-preload.R` logs the outcome there with SIP's state and asserts only
+  that the campaign runs to its budget.
 - **Configuration A on a clang-built R** cannot get native counters (the
   static runtime in R's executable precedes any preload); the startup
   check says so in the sanitizer jobs (`test-preload.R`'s sanitizer-only

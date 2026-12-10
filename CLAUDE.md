@@ -348,7 +348,8 @@ Established by E3:
   and the overflow's `SUMMARY:` line on replay. `ZUFLF_PRELOAD_TEST=required`
   (set by `tools/ci/platform.sh` on Ubuntu, which installs clang and its
   runtime) makes a missing piece an error; elsewhere it skips. On macOS it
-  records that SIP strips `DYLD_INSERT_LIBRARIES`.
+  records what `DYLD_INSERT_LIBRARIES` does, with SIP's state (stripped
+  when SIP is on).
 - `test-build.R` is E0's: `nm` on the loaded shared object (defined
   `LLVMFuzzerRunDriver` and `__sanitizer_cov_8bit_counters_init`, no
   `main`), the driver's `-help=1` output against the vendored

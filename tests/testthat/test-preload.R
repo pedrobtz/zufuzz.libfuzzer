@@ -249,24 +249,32 @@ test_that("in an R with a sanitizer runtime, the check names where the callbacks
   ))
 })
 
-test_that("on macOS, SIP removes DYLD_INSERT_LIBRARIES before R starts", {
+test_that("on macOS, what DYLD_INSERT_LIBRARIES does is recorded", {
   skip_without_installed_companion()
   skip_if_not(identical(Sys.info()[["sysname"]], "Darwin"), "macOS only")
-  sip <- suppressWarnings(system2(
-    "csrutil",
-    "status",
-    stdout = TRUE,
-    stderr = TRUE
-  ))
-  skip_if_not(any(grepl("enabled", sip)), "System Integrity Protection is off")
-  # The outcome recorded in the roadmap (E3), not worked around: Rscript
-  # starts R through /bin/sh, a protected program, and the variable is gone.
+  sip <- suppressWarnings(system2("csrutil", "status", stdout = TRUE, stderr = TRUE))
+  sip_on <- any(grepl("status: enabled", sip, fixed = TRUE))
   res <- run_harness(
     "harness-preload.R",
     c("-seed=1", "-runs=5"),
     env = c(DYLD_INSERT_LIBRARIES = preload_path()),
     wd = campaign_dir(list(charToRaw("harmless")))
   )
+  drove <- grepl("INFO: zufuzz: libFuzzer from the preload", res$stderr, fixed = TRUE)
+  # The outcome is recorded (roadmap, E3), not worked around: on the log,
+  # with SIP's state, for the roadmap to cite.
+  message(
+    "macOS: SIP '",
+    paste(trimws(sip), collapse = " "),
+    "'; the preload ",
+    if (drove) "drove the campaign" else "did not reach R"
+  )
+  # Whatever reaches R, the campaign runs to its budget.
   expect_identical(res$status, 0L)
-  expect_false(grepl("from the preload", res$stderr, fixed = TRUE))
+  expect_false(grepl("AddressSanitizer|double free", res$stderr))
+  if (sip_on) {
+    # Rscript starts R through /bin/sh, a protected program, and SIP
+    # removes the variable on the way.
+    expect_false(drove)
+  }
 })
