@@ -53,6 +53,14 @@ int LLVMFuzzerRunDriver(int *argc, char ***argv,
 void __sanitizer_cov_8bit_counters_init(uint8_t *start, uint8_t *stop);
 void __sanitizer_cov_pcs_init(const uintptr_t *pcs_beg,
                               const uintptr_t *pcs_end);
+// The comparison hooks libFuzzer defines (FuzzerTracePC.cpp), the
+// interface zufuzz's comparison sites are forwarded to (zufuzz Stage 9).
+void __sanitizer_weak_hook_memcmp(void *caller_pc, const void *s1,
+                                  const void *s2, size_t n, int result);
+void __sanitizer_weak_hook_memmem(void *called_pc, const void *s1,
+                                  size_t len1, const void *s2, size_t len2,
+                                  void *result);
+void __sanitizer_cov_trace_cmp8(uint64_t Arg1, uint64_t Arg2);
 }
 
 namespace {
@@ -299,6 +307,9 @@ struct zflf_engine {
     pcs_init_fn pcs_init;
     const char *path; // the object that defines them, or nullptr
     bool own;         // this package's copy
+    // The comparison hooks of the same copy: hints must reach the tables
+    // of the libFuzzer that runs the campaign.
+    zflf_cmp_hooks cmp;
 };
 
 // The object `addr` lies in, by its base address, and its path.
@@ -313,8 +324,14 @@ bool zflf_object_of(const void *addr, const void **base, const char **path) {
 }
 
 zflf_engine zflf_resolve_engine(void) {
-    zflf_engine e = {&LLVMFuzzerRunDriver, &__sanitizer_cov_8bit_counters_init,
-                     &__sanitizer_cov_pcs_init, nullptr, true};
+    zflf_engine e = {&LLVMFuzzerRunDriver,
+                     &__sanitizer_cov_8bit_counters_init,
+                     &__sanitizer_cov_pcs_init,
+                     nullptr,
+                     true,
+                     {&__sanitizer_weak_hook_memcmp,
+                      &__sanitizer_weak_hook_memmem,
+                      &__sanitizer_cov_trace_cmp8, 0}};
     const void *own_base = nullptr;
     const char *own_path = nullptr;
     if (!zflf_object_of(reinterpret_cast<void *>(&zflf_resolve_engine),
@@ -342,10 +359,18 @@ zflf_engine zflf_resolve_engine(void) {
     void *run = dlsym(handle, "LLVMFuzzerRunDriver");
     void *counters = dlsym(handle, "__sanitizer_cov_8bit_counters_init");
     void *pcs = dlsym(handle, "__sanitizer_cov_pcs_init");
+    void *memcmp_hook = dlsym(handle, "__sanitizer_weak_hook_memcmp");
+    void *memmem_hook = dlsym(handle, "__sanitizer_weak_hook_memmem");
+    void *cmp8 = dlsym(handle, "__sanitizer_cov_trace_cmp8");
     if (run != nullptr && counters != nullptr && pcs != nullptr) {
         e.run = (run_driver_fn) run;
         e.counters_init = (counters_init_fn) counters;
         e.pcs_init = (pcs_init_fn) pcs;
+        // A copy without them (an external archive built without the
+        // hooks) gets no hints rather than another copy's.
+        e.cmp.memcmp = (decltype(e.cmp.memcmp)) memcmp_hook;
+        e.cmp.memmem = (decltype(e.cmp.memmem)) memmem_hook;
+        e.cmp.cmp8 = (decltype(e.cmp.cmp8)) cmp8;
     } else {
         e.own = true;
         e.path = own_path;
@@ -356,7 +381,20 @@ zflf_engine zflf_resolve_engine(void) {
     return e;
 }
 
-zflf_engine zflf_engine_used = {nullptr, nullptr, nullptr, nullptr, true};
+zflf_engine zflf_engine_used = {nullptr, nullptr, nullptr, nullptr, true,
+                                 {nullptr, nullptr, nullptr, 0}};
+
+// zufuzz's hook (zufuzz_core.h): each hint from a comparison site, to the
+// driving libFuzzer's comparison hooks, a site's pc being the region's
+// base plus its id (zufuzz design §5).
+void zflf_cmp_hook(int kind, uint32_t site, const void *a, size_t an,
+                   const void *b, size_t bn) {
+    zflf_forward_cmp(&zflf_engine_used.cmp, kind, site, a, an, b, bn);
+}
+
+typedef void (*zflf_cmp_hook_fn)(int, uint32_t, const void *, size_t,
+                                 const void *, size_t);
+typedef void (*zflf_set_cmp_hook_fn)(zflf_cmp_hook_fn);
 
 // The registered region, kept for the coverage sums (Stage E2).
 uint8_t *zflf_region = nullptr;
@@ -787,6 +825,10 @@ SEXP zflf_run_driver(SEXP argv_, SEXP run_input_, SEXP coverage_) {
     uint8_t *start = nullptr;
     uint8_t *end = nullptr;
     size_t n = zflf_region_of(&start, &end);
+    // zufuzz's half of comparison forwarding; R_GetCCallable() raises an R
+    // error if this zufuzz predates it, so it is asked for here.
+    zflf_set_cmp_hook_fn set_cmp_hook = (zflf_set_cmp_hook_fn) R_GetCCallable(
+        "zufuzz", "zufuzz_set_cmp_hook");
 
     // Preserved for the life of the process; replaced, not added to, by a
     // call after a failed one. Protected until preserved: R_PreserveObject()
@@ -849,7 +891,9 @@ SEXP zflf_run_driver(SEXP argv_, SEXP run_input_, SEXP coverage_) {
     }
 
     zflf_engine_used = zflf_resolve_engine();
+    zflf_engine_used.cmp.base = (uintptr_t) start;
     zflf_register_region(start, n, pcs);
+    set_cmp_hook(zflf_cmp_hook);
     if (sums != nullptr) {
         zflf_sums = sums;
         zflf_coverage_call = coverage_call;

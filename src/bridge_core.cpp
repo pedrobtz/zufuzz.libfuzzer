@@ -219,3 +219,60 @@ void zflf_tee_copy(int in, int out, char *keep, size_t cap, size_t *used) {
     }
     keep[*used] = '\0';
 }
+
+void zflf_forward_cmp(const zflf_cmp_hooks *hooks, int kind, uint32_t site,
+                      const void *a, size_t an, const void *b, size_t bn) {
+    if (hooks == nullptr) {
+        return;
+    }
+    void *pc = reinterpret_cast<void *>(hooks->base + site);
+    switch (kind) {
+    case ZFLF_CMP_BYTES: {
+        if (hooks->memcmp == nullptr) {
+            return;
+        }
+        if (an == bn && (an == 0 || memcmp(a, b, an) == 0)) {
+            return;
+        }
+        size_t n = an > bn ? an : bn;
+        if (n > ZFLF_CMP_WORD) {
+            n = ZFLF_CMP_WORD;
+        }
+        uint8_t wa[ZFLF_CMP_WORD] = {0};
+        uint8_t wb[ZFLF_CMP_WORD] = {0};
+        size_t ka = an < n ? an : n;
+        size_t kb = bn < n ? bn : n;
+        if (ka > 0) {
+            memcpy(wa, a, ka);
+        }
+        if (kb > 0) {
+            memcpy(wb, b, kb);
+        }
+        // Unequal, so not 0, even where the words agree (a difference past
+        // the 64th byte, or trailing zero bytes against padding).
+        int result = memcmp(wa, wb, n);
+        if (result == 0) {
+            result = an < bn ? -1 : 1;
+        }
+        hooks->memcmp(pc, wa, wb, n, result);
+        return;
+    }
+    case ZFLF_CMP_MEMMEM:
+        if (hooks->memmem != nullptr && bn > 0) {
+            hooks->memmem(pc, a, an, b, bn, nullptr);
+        }
+        return;
+    case ZFLF_CMP_INT: {
+        if (hooks->cmp8 == nullptr || an != 8 || bn != 8) {
+            return;
+        }
+        int64_t x = 0, y = 0;
+        memcpy(&x, a, 8);
+        memcpy(&y, b, 8);
+        hooks->cmp8((uint64_t) x, (uint64_t) y);
+        return;
+    }
+    default:
+        return;
+    }
+}
