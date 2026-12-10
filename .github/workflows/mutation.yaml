@@ -1,0 +1,39 @@
+# Mutates the bridge's R-free core (src/bridge_core.cpp) and runs
+# tools/bridge/driver against each mutant (Stage E4, #14): the coverage
+# sums against a model, the Loaded-line parser against what libFuzzer's own
+# PrintModuleInfo() prints, the which-process-runs-inputs model against
+# libFuzzer's own ParseFlags(), and the tee's copy against the bytes. The
+# rest of bridge.cpp calls R or ends the process, so the R suite, which
+# Mull cannot drive, is its test; src/libfuzzer/ is never mutated.
+#
+# Reported, never gated: on demand, `gh workflow run mutation.yaml --ref
+# <branch>`, and on a pull request that changes this file or the driver,
+# and read the survivors in the run's summary. Only the core is compiled
+# with $MULL_CC; libFuzzer's sources and the driver with clang++-18, which
+# also links the C++ runtime. RUNS keeps each mutant's run near a second.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mutation.yaml
+      - src/bridge_core.cpp
+      - src/bridge_core.h
+      - tools/bridge/**
+  workflow_dispatch:
+
+name: mutation
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    uses: pedrobtz/r-actions/.github/workflows/mutation.yml@v1
+    with:
+      build: >-
+        make -C tools/bridge driver CORE_CXX="$MULL_CC" CORE_FLAGS=-std=c++17
+        CXX=clang++-18 CXXFLAGS="-O1 -g" RUNS=20000
+      tests: tools/bridge/driver
+      include: |
+        .*/src/bridge_core\.cpp$
+      mutant-timeout: 20000
+      timeout-minutes: 60

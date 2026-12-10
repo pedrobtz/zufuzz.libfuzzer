@@ -18,7 +18,10 @@ fingerprint gate, the per-input controls, the coverage report and the
 `-minimize_crash` path of zufuzz's `minimize()`. Gate A (2026-12-10)
 adds the platform comparison and the fork parent's memory. E3
 (2026-12-10) adds the preload object, Configuration B and the startup
-check. Stage E4 completes the file.
+check. Stage E4 (2026-12-10) completes the file: the analyzers,
+alloc-failure and mutation checks, the bridge's R-free core against
+libFuzzer itself (`tools/bridge/driver`), and the native-coverage gaps
+read (below).
 
 ## Kinds
 
@@ -36,9 +39,38 @@ call to r-actions.
 | valgrind      | done    | native-checks.yml |
 | rchk          | done    | native-checks.yml |
 | gctorture     | done    | gctorture.yml     |
-| analyzers     | gap #12 | native-checks.yml |
-| alloc-failure | gap #13 |                   |
-| mutation      | gap #14 |                   |
+| analyzers     | done    | libfuzzer.yaml (own) |
+| alloc-failure | done    | alloc-failure.yaml |
+| mutation      | done    | mutation.yaml     |
+
+- **analyzers** is clang's static analyzer (`tools/ci/analyze.sh`, the
+  `clang-analyzer` job of the package's own `libfuzzer.yaml`, on every
+  pull request): `bridge.cpp`, `bridge_core.cpp` and `preload.cpp`, every
+  finding an error, and a canary leak it must report. r-actions'
+  `analyzers.yml` (still called by `native-checks.yml`) passes GCC's
+  `-fanalyzer` through `CFLAGS` and so reads no C++ (#12). A leak on a
+  path ending in `Rf_error()` is beyond it (`noreturn`); alloc-failure
+  covers those.
+- **alloc-failure** sweeps `tools/alloc-exercise.R`: the probes, then
+  `zflf_run_driver()` with `-help=1` over a 64-site region and a coverage
+  writer. Each failure must surface as the bridge's
+  `zufuzz.libfuzzer: cannot allocate` or R's own error, and after a
+  failure inside `zflf_run_driver()` the driver must run on a second call. libstdc++ is exempt: libFuzzer's
+  `operator new` ends in `std::terminate()`, in vendored code that is
+  never patched (design, 2026-12-10).
+- **mutation** mutates `src/bridge_core.cpp` against
+  `tools/bridge/driver` (dispatch, and pull requests that change either).
+  The rest of `bridge.cpp` calls R or ends the process; Mull needs an
+  executable to kill a mutant, so the R suite stays its test. The first
+  run (2026-12-10) killed 62 of 74. The six non-equivalent survivors were
+  all in the tee's EINTR and short-write handling. The scripted-fault
+  checks of #27 kill them, and the run after them killed 69 of 74. The five
+  that survive are equivalent:
+  - the saturation bound `> 255` written as `>= 255` (line 22);
+  - the `-jobs` default's `> 0` on an unsigned value, and the `<` of its
+    minimum (lines 166 and 167);
+  - two of the tee's loop bounds (lines 205 and 216), where a zero-byte
+    write or copy changes nothing.
 
 ## Boundaries
 
@@ -70,6 +102,10 @@ One row per boundary the package crosses. An oracle knows the answer:
 | the preload object (`preload_path()`), loaded into every process a run starts | `nm`: libFuzzer's interface and the glue defined, none of the functions ASan intercepts, no R symbol referenced, no libR needed (objdump / otool); `libfuzzer.yaml` for the vendored and the clang-archive builds | tests/testthat/test-preload.R; tools/ci/libfuzzer-linux.sh |
 | a sanitized target's counters, through the preload (Configuration B) | libFuzzer's own `INFO: Loaded N modules (M inline 8-bit counters)` line in the child against the fixture's R site count: two modules and M above the sites with the preload ahead of clang's ASan runtime, one module and M equal to them without it; ASan's `SUMMARY:` line of the overflow, the same on the artifact's replay | tests/testthat/test-preload.R (platforms.yaml, Ubuntu, required) |
 | the startup check's report | libFuzzer's Loaded line in the same stderr: the bridge's native count is M minus the sites, and its warning names where the global scope resolves the sancov registration (the ASan runtime, or the driving libFuzzer when no target is instrumented) | tests/testthat/test-preload.R |
+| which processes run inputs, for the startup check (E4, #23) | libFuzzer's own `ParseFlags()` (the vendored `FuzzerDriver.cpp`, included) on random argv, then `FuzzerDriver()`'s order of decisions on the flags it parsed, plus a named case per way E3 misjudged; in R, `-workers` alone and `-fork` with input files turn the check on under Configuration B | tools/bridge/driver (libfuzzer.yaml); tests/testthat/test-preload.R |
+| libFuzzer's `INFO: Loaded` line, read by the bridge (E4) | what the vendored libFuzzer's own `TracePC::PrintModuleInfo()` prints for 1 to 12 registered modules of sizes either side of a page, alone and amid other lines | tools/bridge/driver |
+| stderr through the startup check's tee (E4) | the bytes themselves: files of 0 to 200 000 bytes copied whole, the first 65 535 kept, and kept in full when the write end fails; with read() and write() scripted (#27), a bad input descriptor ends the copy, EINTR is retried on either side, a write that returns 0 gives up its chunk, and a short write is continued | tools/bridge/driver |
+| the sidecar beside a finding's artifact | zufuzz's writer, reached through the bridge: `engine` is `libfuzzer` and `sha1` the fixture's input's; its fingerprint equals run-once's for the same bytes | tests/testthat/test-bridge.R; tests/testthat/test-gate.R |
 | `DYLD_INSERT_LIBRARIES` on macOS | the outcome recorded, not worked around, with SIP's state in the log: with SIP on the preload does not drive (removed before R starts) and the campaign runs to its budget; with SIP off on arm64, dyld refuses the arm64 object in the arm64e `/bin/sh` and ends it | tests/testthat/test-preload.R (macOS legs) |
 <!-- markdownlint-enable MD013 -->
 
@@ -83,7 +119,7 @@ cannot apply.
 <!-- markdownlint-disable MD013 -->
 | Object                                  | Sequences                                                                                                   | Fork                                                                                       | Unwind                                                                                         | Owner                                                                                                   |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| the driver, its argv and its preserved R callback | tests/testthat/test-bridge.R: a second run is refused; bad arguments are refused before the driver starts   | n/a: libFuzzer's -fork and -jobs start new processes through the wrapper, never fork(); tests/testthat/test-reexec.R | tests/testthat/test-bridge.R: an error escaping run_input() and a restart each abort at the bridge | n/a: argv (copied with `strdup`) and the call are kept for the life of the process, which the driver ends; libFuzzer holds pointers into argv |
+| the driver, its argv and its preserved R callback | tests/testthat/test-bridge.R: a second run is refused; bad arguments are refused before the driver starts. tools/alloc-exercise.R (alloc-failure.yaml, E4): a call whose allocation fails registers nothing and frees what it took, and a second call then runs | n/a: libFuzzer's -fork and -jobs start new processes through the wrapper, never fork(); tests/testthat/test-reexec.R | tests/testthat/test-bridge.R: an error escaping run_input() and a restart each abort at the bridge | n/a: argv (copied with `strdup`) and the call are kept for the life of the process, which the driver ends; libFuzzer holds pointers into argv |
 | the coverage sums and the preserved `coverage()` call | tests/testthat/test-coverage.R: written before the first input, after each changed input, and before the abort of a finding; a report that cannot be written is said and the campaign goes on | n/a: as above | n/a: the writer is zufuzz's code, not the harness's, and runs under the same `R_UnwindProtect()` handler as the target, whose abort test-bridge.R covers; an error in it is caught (test-coverage.R) | n/a: allocated once when the driver starts, kept for the life of the process |
 | the counter region registered with libFuzzer | tests/testthat/test-bridge.R: registered once, before the driver; none registered when nothing is instrumented | n/a: as above                                                                              | n/a: registration evaluates no R code                                                          | zufuzz, which freezes the region (`counter_attach("libfuzzer")`) before the engine starts; the PC table is the bridge's, never freed |
 <!-- markdownlint-enable MD013 -->
@@ -96,4 +132,30 @@ One row per limit the package enforces. "Straddled by" is the test of
 | Limit | Unit                          | Straddled by                                                                                                                |
 | ----- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | none  | n/a: no limit, so no unit     | n/a: E1 enforces no limit of its own; `-timeout`, `-rss_limit_mb` and `-max_len` are libFuzzer's, passed through unchanged |
-| a coverage sum saturates at 255 (E2) | hits of one site, over a campaign | tests/testthat/test-coverage.R: 254, 255 and 256 hits against run-once's report |
+| a coverage sum saturates at 255 (E2) | hits of one site, over a campaign | tests/testthat/test-coverage.R: 254, 255 and 256 hits against run-once's report; tools/bridge/driver: sums and hits biased to 0, 1, 2, 127, 128, 253, 254 and 255 against a model |
+| the startup check keeps the first 64 KiB of stderr (E3) | bytes, 65 535 and a terminating NUL | tools/bridge/driver: 65 534, 65 535, 65 536 and 65 537 bytes, and 4095 to 4097 around the reader's 4096-byte reads |
+
+## Native coverage gaps
+
+Read at E4 (2026-12-10) from the native coverage job of the last E3 run
+(run 48462130698), `src/bridge.cpp`'s functions never entered and lines
+never executed:
+
+- **In a child that aborts**: `zflf_on_error()`, `zflf_abort()`,
+  `zflf_on_unwind()` and the callback's `abort()`. Each is tested
+  (`test-bridge.R`, `test-signals.R`), but a process that ends in
+  `abort()` never writes its gcov data, so coverage cannot see them. Not a
+  missing oracle.
+- **Never called by design**: `zflf_no_input()` (`-help=1` returns before
+  any input), and the guards in `zflf_write_coverage()` and
+  `zflf_tee_stop()` that their callers already ensure.
+- **Allocation failure**: the PC table, the coverage sums and argv, now
+  swept by alloc-failure.yaml (above).
+- **System-call failure** in the startup check, `driver_help()` and
+  `zflf_is_executable()`: gap #24, after 0.1.0 (roadmap).
+- **The reason given in an R with a sanitizer runtime**: #25, closed by
+  E4 (`test-preload.R` checks the reason against `nm` on R's executable).
+- **`dlopen()`, `dladdr()` and `sigaction()` failing** in the engine's
+  resolution and the signal reset: the arguments are this package's own
+  handle, a live address and valid signal numbers, which none of them
+  refuses; no test can reach them without replacing libc.

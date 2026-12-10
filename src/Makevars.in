@@ -5,7 +5,7 @@ CXX_STD = CXX17
 PKG_CPPFLAGS = @ZUFUZZ_SOURCE@
 PKG_LIBS = @ZUFUZZ_LIBS@ @ZUFUZZ_SYMBOLIC@
 LIBFUZZER_OBJECTS =@ZUFUZZ_OBJECTS@
-OBJECTS = bridge.o $(LIBFUZZER_OBJECTS)
+OBJECTS = bridge.o bridge_core.o $(LIBFUZZER_OBJECTS)
 
 # The preload object preload_path() returns (Stage E3), installed under
 # preload/ by install.libs.R: libFuzzer, from the same objects, and

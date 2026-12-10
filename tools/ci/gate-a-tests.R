@@ -30,7 +30,9 @@ allowed <- if (linux) {
     sanitizer_only,
     "with the preload, a target's counters reach libFuzzer",
     "without the preload, ASan keeps the counters and the check says so",
-    "with the preload and no instrumented target, the check says so"
+    "with the preload and no instrumented target, the check says so",
+    "-workers without -jobs runs inputs here, so the check is on (#23)",
+    "-fork given input files runs them here, so the check is on (#23)"
   )
 }
 bad_skip <- res$skipped & !(res$test %in% allowed)

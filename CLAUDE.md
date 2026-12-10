@@ -54,7 +54,10 @@ parent's memory over 10 000 escaped errors; its results are in the
 roadmap. E3 (2026-12-10) adds `preload_path()` and Configuration B: the
 preload object ahead of the ASan runtime, and the startup check on
 libFuzzer's "Loaded N modules" line; its Docker criterion moved to zufuzz
-Stage 10 (roadmap, deviation). Next is E4.
+Stage 10 (roadmap, deviation). E4 (2026-12-10) completes
+`.agents/assurance.md`: clang's static analyzer, alloc-failure and
+mutation are wired, and the bridge's R-free core is tested against
+libFuzzer itself (`tools/bridge/driver`). Next is E5.
 `DESCRIPTION` has `Depends: zufuzz` with `Remotes: pedrobtz/zufuzz` while
 zufuzz is not on CRAN.
 
@@ -108,6 +111,20 @@ installed (about 0.6 s an error on macOS; `PASS` or `FAIL` last, exit 1 on
 Rscript tools/gate-a/memory.R 10000 memory.tsv
 ```
 
+The bridge's R-free core against libFuzzer, outside R (ASan and UBSan by
+default; `ZFLF_DRIVER_RUNS` and `ZFLF_DRIVER_SEED` change the cases), and
+clang's static analyzer over the package's C++ (it needs `clang++` and R's
+headers):
+
+```sh
+make -C tools/bridge driver && tools/bridge/driver
+sh tools/ci/analyze.sh
+```
+
+`R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R` is the alloc-failure
+workload; run it once by hand after changing it (no output but libFuzzer's
+help means it passed).
+
 `sh tools/ci/libfuzzer-linux.sh` is the Linux build gate CI runs
 (`libfuzzer.yaml`): GCC with R's default flags and with `-Wall -pedantic`,
 warning-free, the interface checked with `nm`, then the `ZUFUZZ_CLANG`
@@ -139,6 +156,13 @@ Grows with the stages; zufuzz's design §15 ("File responsibilities", the
   `zflf_help_flags`, `zflf_region_size`, `zflf_global_symbol`,
   `zflf_libfuzzer_source`). It declares libFuzzer's interface itself
   rather than including its headers.
+- [`src/bridge_core.cpp`](src/bridge_core.cpp) is the bridge's R-free
+  core (E4): the coverage sums, the Loaded-line parser, the model of which
+  processes run inputs, and the tee's copy loop, hidden symbols with no R
+  header. [`tools/bridge/driver.cpp`](tools/bridge/driver.cpp) tests it
+  against the vendored libFuzzer's own `ParseFlags()` (it includes
+  `FuzzerDriver.cpp`) and `PrintModuleInfo()`; `mutation.yaml` mutates it
+  against that driver.
 - [`R/fuzz_libfuzzer.R`](R/fuzz_libfuzzer.R) is `libfuzzer_engine()`, the
   internal function zufuzz's `fuzz(engine = "libfuzzer")` finds by name and
   calls with `run_input`, the libFuzzer arguments, the harness path and the
@@ -291,6 +315,24 @@ Established by E3:
   a parent that runs no input and under `-close_fd_mask` with bit 2. It
   writes with `fprintf`, never R, since it can run from an `atexit` handler.
 
+Established by E4:
+
+- **`src/bridge_core.cpp` includes no R header and nothing from
+  `src/libfuzzer/`**, and its symbols are hidden. `tools/bridge/`
+  builds it without R, and Mull mutates it there. Code that calls R stays
+  in `bridge.cpp`.
+- **Which processes run inputs is libFuzzer's own decision**
+  (`zflf_runs_inputs()`): flags parsed as `ParseFlags()` parses them,
+  then `FuzzerDriver()`'s order of decisions. Values are `MyStol` cast to
+  `int` (`std::stoul` for `-jobs` and `-workers`), and parsing stops once
+  `-ignore_remaining_args` is set. Inputs that are all files run before
+  `-fork` and `-merge` are looked at. A libFuzzer update re-checks it
+  through `tools/bridge/driver`.
+- **`zflf_run_driver()` raises nothing after it has allocated**: R
+  errors first, then every native allocation, each freed if a later one
+  fails, then the registration. clang's analyzer cannot see a leak on a
+  path that ends in `Rf_error()`, so keep that order by hand.
+
 - **`NEWS.md`'s heading is `# zufuzz.libfuzzer 0.0.0.9000`**: R 4.6 reads
   no entries under "(development version)" and `R CMD check` NOTEs it.
 
@@ -350,6 +392,9 @@ Established by E3:
   runtime) makes a missing piece an error; elsewhere it skips. On macOS it
   records what `DYLD_INSERT_LIBRARIES` does, with SIP's state (stripped
   when SIP is on; with SIP off on arm64, fatal to the arm64e `/bin/sh`).
+  E4 adds the check's process decision in R (`-workers` alone and `-fork`
+  with input files run inputs, #23) and, on the sanitizer jobs, the reason
+  it gives checked against `nm` on R's executable (#25).
 - `test-build.R` is E0's: `nm` on the loaded shared object (defined
   `LLVMFuzzerRunDriver` and `__sanitizer_cov_8bit_counters_init`, no
   `main`), the driver's `-help=1` output against the vendored
@@ -380,14 +425,23 @@ The shared workflows this package calls:
   (with `tools/valgrind.supp`: cli's ticker thread and ps's process scan
   under `processx::run(cleanup_tree = TRUE)`, nothing of this package's),
   `lto.yml`, `rchk.yml` (zufuzz through `github-packages`, the vendored
-  objects excluded), `analyzers.yml` (C only, so it analyses nothing yet:
-  #12), `cran-special.yml` and `vendor.yml` over `tools/vendor/verify`.
+  objects excluded), `analyzers.yml` (C only, so it analyses nothing; the
+  analyzers check is `libfuzzer.yaml`'s clang analyzer),
+  `cran-special.yml` and `vendor.yml` over `tools/vendor/verify`.
 - `gctorture.yml`: the example caller, wide step on pull requests, step 100
   daily, and a `step` input on dispatch (E1) for the step-20 run a `full`
   stage needs.
 - `libfuzzer.yaml`, the package's own: `tools/ci/libfuzzer-linux.sh` on
   Ubuntu (see Commands), gated through `changes.yml`; since E3 it also
-  checks each build's preload object and the `-Bsymbolic` link.
+  checks each build's preload object and the `-Bsymbolic` link. Since E4
+  it also runs `tools/ci/analyze.sh` (clang's static analyzer, the
+  analyzers check) and `tools/bridge/driver` under ASan and UBSan.
+- `alloc-failure.yaml`: `alloc-failure.yml` over `tools/alloc-exercise.R`,
+  weekly, on dispatch, and on a pull request that changes it; libstdc++
+  exempt (libFuzzer's `operator new`).
+- `mutation.yaml`: `mutation.yml` over `src/bridge_core.cpp` against
+  `tools/bridge/driver`, on dispatch and on a pull request that changes
+  the core or the driver; reported, never gated.
 - `platforms.yaml`: `platforms.yml` on macOS and Ubuntu (no Windows),
   running `tools/ci/platform.sh`: Gate A's outcome comparison and E3's
   Configuration B (`tools/ci/gate-a-tests.R`, which fails on a skip the

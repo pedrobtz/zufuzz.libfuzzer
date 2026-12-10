@@ -201,10 +201,14 @@ into zufuzz's design when it next changes:
 - **The startup check reads libFuzzer's line through a pipe on fd 2**
   (E3, 2026-12-10): only the process can read its own line, and the
   bridge uses libFuzzer's documented interface only. On when a sanitizer
-  runtime is in the process or a preload drives; off in a parent that runs
-  no input (`-fork`, `-jobs`, `-workers`, `-merge`, `-set_cover_merge`,
-  `-minimize_crash`, `-cleanse_crash`, `-help`) and under a
-  `-close_fd_mask` with bit 2. The reader copies every byte to stderr at
+  runtime is in the process or a preload drives; off in a process that
+  runs no input and under a `-close_fd_mask` with bit 2. Which processes
+  run inputs is libFuzzer's driver's decision, made from flags parsed as
+  its `ParseFlags()` parses them (corrected in E4, 2026-12-10, #23: E3 read
+  any `-fork`, `-jobs`, `-workers`, `-merge`, `-set_cover_merge`,
+  `-minimize_crash` or `-cleanse_crash` above 0 as a parent, but
+  `-workers` alone, `-jobs` with no worker left, and input files under
+  `-fork` or `-merge` all run inputs in the process itself). The reader copies every byte to stderr at
   once; fd 2 is put back at the first input (or at exit) and the reader
   joined, so nothing is reordered. A libFuzzer `_Exit()` before the first
   input (only its "PC tables" size error) can lose what the reader had not
@@ -228,6 +232,49 @@ into zufuzz's design when it next changes:
   nothing runs. `test-preload.R` logs the outcome and SIP's state on each
   macOS leg and asserts the case it finds. macOS builds the object
   (`-dynamiclib`); Configuration B is Linux's.
+- **The bridge's R-free core is its own translation unit**
+  (E4, 2026-12-10): `src/bridge_core.cpp` holds the coverage sums, the
+  Loaded-line parser, the which-process-runs-inputs model and the tee's
+  copy loop, with no R header, so that `tools/bridge/driver` tests them
+  outside R and r-actions' `mutation.yml` mutates them. Mull needs an
+  executable to kill a mutant, and the R suite, which loads the bridge
+  into R, cannot be one; the rest of `bridge.cpp` calls R or ends the
+  process, and the R suite stays its test.
+- **The driver's oracle is libFuzzer itself** (E4, 2026-12-10): it
+  includes the vendored `FuzzerDriver.cpp` for its `ParseFlags()` and
+  calls `TracePC::PrintModuleInfo()` for the Loaded line, so the model is
+  compared with the code it models rather than with a second reading of
+  it. It is a test tool only; the bridge still uses libFuzzer's
+  documented interface alone.
+- **The analyzers check is clang's static analyzer** (E4, 2026-12-10,
+  #12): r-actions' `analyzers.yml` passes GCC's `-fanalyzer` through
+  `CFLAGS`, which no C++ compile reads, and `src/` is C++.
+  `tools/ci/analyze.sh` runs `clang --analyze` over the package's own
+  three sources, every finding an error, and a canary leak it must report;
+  `libfuzzer.yaml` runs it on every pull request. A leak on a path that
+  ends in `Rf_error()` is out of its reach (the call is `noreturn`), so
+  `zflf_run_driver()` frees before it raises by construction and
+  `alloc-failure.yaml` exercises those paths.
+- **`zflf_run_driver()` allocates before it registers anything** (E4,
+  2026-12-10, #13): what can raise an R error first, then argv, the PC
+  table and the coverage sums, all freed if one fails, and only then the
+  registration with libFuzzer, so a failed allocation leaves no
+  half-registered region and a second call starts over.
+- **alloc-failure exempts libstdc++** (E4, 2026-12-10): libFuzzer
+  allocates with `operator new`, which throws `std::bad_alloc` through its
+  frames to `std::terminate()`; `src/libfuzzer/` is never patched, so
+  those positions are findings nobody can fix. The bridge allocates with
+  `calloc()` and `strdup()`, never `new`, so all of it is swept.
+- **The tee's fault paths are tested with read() and write() scripted**
+  (E4, 2026-12-10, #27): mutation's first run left four non-equivalent
+  survivors in `zflf_tee_copy()`'s EINTR and short-write handling, which
+  files and pipes never reach on demand (a Linux pipe never splits a
+  4096-byte write). `tools/bridge/driver` defines `read()` and `write()`
+  itself and scripts EINTR, a zero return and short writes on the copy's
+  two descriptors, the other calls passing to the C library; signals and
+  timers would kill the same mutants only by timing. Fixed in E4 before
+  merging rather than deferred, so the stage closes with no live
+  survivor; the five that survive the next run are equivalent.
 
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying

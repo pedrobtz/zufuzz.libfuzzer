@@ -49,3 +49,6 @@ po/*~
 
 # Claude Code local settings
 .claude/settings.local.json
+/tools/bridge/driver
+/tools/bridge/driver.dSYM/
+/tools/bridge/lf/

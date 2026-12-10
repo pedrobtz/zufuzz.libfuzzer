@@ -37,6 +37,11 @@ extern "C" int _NSGetExecutablePath(char *buf, uint32_t *bufsize);
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
+
+#include <sys/stat.h>
+
+#include "bridge_core.h"
 
 extern "C" {
 // libFuzzer as a library: https://llvm.org/docs/LibFuzzer.html
@@ -357,39 +362,40 @@ zflf_engine zflf_engine_used = {nullptr, nullptr, nullptr, nullptr, true};
 uint8_t *zflf_region = nullptr;
 size_t zflf_region_n = 0;
 
-// zufuzz's region, through the accessor it registers for other packages,
-// registered with the driving libFuzzer as one module. Nothing is
-// registered when no site is instrumented: libFuzzer then runs as the
-// unguided baseline and says so (design §4, "Unguided baseline").
-size_t zflf_register_region(void) {
+// zufuzz's region, through the accessor it registers for other packages:
+// its number of counters, 0 when no site is instrumented.
+size_t zflf_region_of(uint8_t **start, uint8_t **end) {
     typedef void (*accessor_fn)(uint8_t **, uint8_t **);
     accessor_fn accessor =
         (accessor_fn) R_GetCCallable("zufuzz", "zufuzz_counter_region");
-    uint8_t *start = nullptr;
-    uint8_t *end = nullptr;
-    accessor(&start, &end);
-    if (start == nullptr || end == nullptr || end <= start) {
+    *start = nullptr;
+    *end = nullptr;
+    accessor(start, end);
+    if (*start == nullptr || *end == nullptr || *end <= *start) {
         return 0;
     }
-    size_t n = (size_t) (end - start);
+    return (size_t) (*end - *start);
+}
+
+// The region, registered with the driving libFuzzer as one module, with
+// `pcs`, its PC table of 2 * n entries. Nothing is registered when no site
+// is instrumented: libFuzzer then runs as the unguided baseline and says so
+// (design §4, "Unguided baseline"). libFuzzer wants a PC table of the same
+// length as the counters (it reports a mismatch as a compiler bug). Each
+// site's "PC" is its counter's address: unique, stable for the campaign,
+// and never executed. Flags 0: no site is marked as a function entry.
+void zflf_register_region(uint8_t *start, size_t n, uintptr_t *pcs) {
     zflf_region = start;
     zflf_region_n = n;
-    // libFuzzer wants a PC table of the same length as the counters (it
-    // reports a mismatch as a compiler bug). Each site's "PC" is its
-    // counter's address: unique, stable for the campaign, and never
-    // executed. Flags 0: no site is marked as a function entry. Never
-    // freed, as libFuzzer keeps the pointer until the process exits.
-    uintptr_t *pcs = (uintptr_t *) calloc(2 * n, sizeof(uintptr_t));
-    if (pcs == nullptr) {
-        Rf_error("zufuzz.libfuzzer: cannot allocate the PC table for %.0f sites",
-                 (double) n);
+    if (n == 0) {
+        return;
     }
     for (size_t i = 0; i < n; i++) {
         pcs[2 * i] = (uintptr_t) (start + i);
+        pcs[2 * i + 1] = 0;
     }
-    zflf_engine_used.counters_init(start, end);
+    zflf_engine_used.counters_init(start, start + n);
     zflf_engine_used.pcs_init(pcs, pcs + 2 * n);
-    return n;
 }
 
 // -- the callback -------------------------------------------------------
@@ -489,21 +495,6 @@ void zflf_on_unwind(void *, Rboolean jump) {
 SEXP zflf_coverage_call = nullptr; // coverage(<integer>), or nullptr
 uint8_t *zflf_sums = nullptr;
 
-// Adds the region into the sums; true if any sum changed.
-bool zflf_accumulate(void) {
-    bool changed = false;
-    for (size_t i = 0; i < zflf_region_n; i++) {
-        uint8_t hit = zflf_region[i];
-        if (hit == 0 || zflf_sums[i] == 255) {
-            continue;
-        }
-        unsigned sum = (unsigned) zflf_sums[i] + hit;
-        zflf_sums[i] = (uint8_t) (sum > 255 ? 255 : sum);
-        changed = true;
-    }
-    return changed;
-}
-
 SEXP zflf_eval_coverage(void *) {
     SEXP hits = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) zflf_region_n));
     int *h = INTEGER(hits);
@@ -540,7 +531,8 @@ void zflf_write_coverage(void) {
 }
 
 void zflf_update_coverage(void) {
-    if (zflf_coverage_call != nullptr && zflf_accumulate()) {
+    if (zflf_coverage_call != nullptr &&
+        zflf_accumulate(zflf_region, zflf_sums, zflf_region_n)) {
         zflf_write_coverage();
     }
 }
@@ -560,10 +552,12 @@ void zflf_update_coverage(void) {
 //
 // The check is on only when a sanitized configuration is in use: a
 // sanitizer runtime is in the process, or a libFuzzer other than this
-// package's drives (a preload). Off in a -fork, -jobs, -workers, -merge,
-// -set_cover_merge, -minimize_crash or -cleanse_crash parent, which never
-// runs an input (each re-executed child checks itself), and under a
-// -close_fd_mask with bit 2, where libFuzzer keeps its own copy of fd 2.
+// package's drives (a preload). Off in a process that runs no input
+// itself, as libFuzzer's driver decides from the same arguments
+// (zflf_runs_inputs(), bridge_core.cpp): a -fork, -jobs, -merge,
+// -set_cover_merge, -minimize_crash or -cleanse_crash parent (each
+// re-executed child checks itself), and under a -close_fd_mask with bit 2,
+// where libFuzzer keeps its own copy of fd 2.
 // A driver that exits before any input is judged from an atexit handler; a
 // libFuzzer _Exit() before the first input (only its "PC tables" size
 // error) can lose what the reader had not yet copied.
@@ -580,30 +574,8 @@ zflf_tee_state zflf_tee;
 bool zflf_check_pending = false;
 
 void *zflf_tee_reader(void *) {
-    char buf[4096];
-    for (;;) {
-        ssize_t got = read(zflf_tee.read_end, buf, sizeof buf);
-        if (got < 0 && errno == EINTR) {
-            continue;
-        }
-        if (got <= 0) {
-            break;
-        }
-        for (ssize_t off = 0; off < got;) {
-            ssize_t put = write(zflf_tee.saved, buf + off, (size_t) (got - off));
-            if (put < 0 && errno == EINTR) {
-                continue;
-            }
-            if (put <= 0) {
-                break;
-            }
-            off += put;
-        }
-        size_t room = sizeof zflf_tee.text - 1 - zflf_tee.used;
-        size_t keep = (size_t) got < room ? (size_t) got : room;
-        memcpy(zflf_tee.text + zflf_tee.used, buf, keep);
-        zflf_tee.used += keep;
-    }
+    zflf_tee_copy(zflf_tee.read_end, zflf_tee.saved, zflf_tee.text,
+                  sizeof zflf_tee.text, &zflf_tee.used);
     return nullptr;
 }
 
@@ -648,24 +620,6 @@ void zflf_tee_stop(void) {
     pthread_join(zflf_tee.reader, nullptr);
     close(zflf_tee.read_end);
     close(zflf_tee.saved);
-    zflf_tee.text[zflf_tee.used] = '\0';
-}
-
-// N and M from libFuzzer's line in `text`; 0 and 0 when it printed none
-// (no module at all).
-void zflf_loaded_line(const char *text, size_t *modules, size_t *counters) {
-    *modules = 0;
-    *counters = 0;
-    for (const char *p = strstr(text, "INFO: Loaded "); p != nullptr;
-         p = strstr(p + 1, "INFO: Loaded ")) {
-        size_t n = 0, m = 0;
-        if (sscanf(p, "INFO: Loaded %zu modules (%zu inline 8-bit counters)",
-                   &n, &m) == 2) {
-            *modules = n;
-            *counters = m;
-            return;
-        }
-    }
 }
 
 // Whether `path` is the running program, R's executable.
@@ -759,33 +713,16 @@ bool zflf_sanitizer_present(void) {
            zflf_global_lookup("__sanitizer_set_death_callback") != nullptr;
 }
 
-// The last value of `-name=` in argv, or `fallback`: libFuzzer's flags are
-// last-wins.
-long zflf_flag(int argc, char **argv, const char *name, long fallback) {
-    size_t len = strlen(name);
-    long value = fallback;
-    for (int i = 1; i < argc; i++) {
-        const char *a = argv[i];
-        if (a[0] == '-' && strncmp(a + 1, name, len) == 0 &&
-            a[1 + len] == '=') {
-            value = strtol(a + 2 + len, nullptr, 10);
-        }
-    }
-    return value;
+// libFuzzer's IsFile(): a regular file.
+bool zflf_is_file(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
-// Whether this process will run inputs itself (see above).
-bool zflf_runs_inputs(int argc, char **argv) {
-    static const char *parents[] = {"fork",          "jobs",
-                                    "workers",       "merge",
-                                    "set_cover_merge", "minimize_crash",
-                                    "cleanse_crash", "help"};
-    for (const char *flag : parents) {
-        if (zflf_flag(argc, argv, flag, 0) > 0) {
-            return false;
-        }
-    }
-    return (zflf_flag(argc, argv, "close_fd_mask", 0) & 2) == 0;
+// libFuzzer's NumberOfCpuCores().
+unsigned zflf_cores(void) {
+    unsigned n = std::thread::hardware_concurrency();
+    return n > 0 ? n : 1;
 }
 
 // libFuzzer's user callback (design §4, "In-process"). Returns 0, or does
@@ -837,38 +774,85 @@ SEXP zflf_run_driver(SEXP argv_, SEXP run_input_, SEXP coverage_) {
         Rf_error("the libFuzzer driver has already run in this process");
     }
 
-    // Copied out of R: libFuzzer keeps pointers into argv for the life of
-    // the process, its string flags among them.
+    // Everything that can raise an R error comes first, then the native
+    // allocations, and only then is anything registered with libFuzzer: a
+    // failed allocation (alloc-failure.yaml) frees what was taken and
+    // raises, leaving no half-registered region, and a second call can
+    // start over.
     int argc = (int) XLENGTH(argv_);
-    char **argv = (char **) calloc((size_t) argc + 1, sizeof(char *));
-    if (argv == nullptr) {
-        Rf_error("cannot allocate argv");
-    }
+    const char **text = (const char **) R_alloc((size_t) argc, sizeof(char *));
     for (int i = 0; i < argc; i++) {
-        argv[i] = strdup(Rf_translateChar(STRING_ELT(argv_, i)));
-        if (argv[i] == nullptr) {
-            Rf_error("cannot allocate argv");
-        }
+        text[i] = Rf_translateChar(STRING_ELT(argv_, i));
+    }
+    uint8_t *start = nullptr;
+    uint8_t *end = nullptr;
+    size_t n = zflf_region_of(&start, &end);
+
+    // Preserved for the life of the process; replaced, not added to, by a
+    // call after a failed one. Protected until preserved: R_PreserveObject()
+    // itself allocates.
+    if (zflf_cont == nullptr) {
+        SEXP cont = PROTECT(R_MakeUnwindCont());
+        R_PreserveObject(cont);
+        UNPROTECT(1);
+        zflf_cont = cont;
+    }
+    SEXP call = PROTECT(Rf_lang2(run_input_, R_NilValue));
+    R_PreserveObject(call);
+    UNPROTECT(1);
+    if (zflf_call != nullptr) {
+        R_ReleaseObject(zflf_call);
+    }
+    zflf_call = call;
+    if (zflf_coverage_call != nullptr) {
+        R_ReleaseObject(zflf_coverage_call);
+        zflf_coverage_call = nullptr;
+    }
+    SEXP coverage_call = R_NilValue;
+    if (coverage_ != R_NilValue) {
+        coverage_call = PROTECT(Rf_lang2(coverage_, R_NilValue));
+        R_PreserveObject(coverage_call);
+        UNPROTECT(1);
     }
 
-    // Protected until preserved: R_PreserveObject() itself allocates.
-    zflf_cont = PROTECT(R_MakeUnwindCont());
-    R_PreserveObject(zflf_cont);
-    zflf_call = PROTECT(Rf_lang2(run_input_, R_NilValue));
-    R_PreserveObject(zflf_call);
-    UNPROTECT(2);
+    // Copied out of R: libFuzzer keeps pointers into argv for the life of
+    // the process, its string flags among them. The PC table and the
+    // coverage sums are never freed either, as the driver does not return.
+    char **argv = (char **) calloc((size_t) argc + 1, sizeof(char *));
+    bool ok = argv != nullptr;
+    for (int i = 0; ok && i < argc; i++) {
+        argv[i] = strdup(text[i]);
+        ok = argv[i] != nullptr;
+    }
+    uintptr_t *pcs = nullptr;
+    if (ok && n > 0) {
+        pcs = (uintptr_t *) calloc(2 * n, sizeof(uintptr_t));
+        ok = pcs != nullptr;
+    }
+    uint8_t *sums = nullptr;
+    if (ok && coverage_ != R_NilValue) {
+        sums = (uint8_t *) calloc(n > 0 ? n : 1, 1);
+        ok = sums != nullptr;
+    }
+    if (!ok) {
+        for (int i = 0; argv != nullptr && i < argc; i++) {
+            free(argv[i]);
+        }
+        free(argv);
+        free(pcs);
+        if (coverage_call != R_NilValue) {
+            R_ReleaseObject(coverage_call);
+        }
+        Rf_error("zufuzz.libfuzzer: cannot allocate the driver's arguments, "
+                 "PC table or coverage sums (%.0f sites)",
+                 (double) n);
+    }
 
     zflf_engine_used = zflf_resolve_engine();
-    zflf_register_region();
-    if (coverage_ != R_NilValue) {
-        // Never freed, like the PC table: the driver does not return.
-        zflf_sums = (uint8_t *) calloc(zflf_region_n > 0 ? zflf_region_n : 1, 1);
-        if (zflf_sums == nullptr) {
-            Rf_error("zufuzz.libfuzzer: cannot allocate the coverage sums");
-        }
-        zflf_coverage_call = PROTECT(Rf_lang2(coverage_, R_NilValue));
-        R_PreserveObject(zflf_coverage_call);
-        UNPROTECT(1);
+    zflf_register_region(start, n, pcs);
+    if (sums != nullptr) {
+        zflf_sums = sums;
+        zflf_coverage_call = coverage_call;
         // The report before any input, as run-once writes over no inputs:
         // a campaign that times out on its first input still leaves one.
         zflf_write_coverage();
@@ -885,7 +869,7 @@ SEXP zflf_run_driver(SEXP argv_, SEXP run_input_, SEXP coverage_) {
     zflf_started = true;
 
     bool requested = !zflf_engine_used.own || zflf_sanitizer_present();
-    if (requested && zflf_runs_inputs(argc, argv)) {
+    if (requested && zflf_runs_inputs(argc, argv, zflf_cores(), zflf_is_file)) {
         fflush(nullptr);
         if (zflf_tee_start()) {
             zflf_check_pending = true;

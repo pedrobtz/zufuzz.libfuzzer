@@ -78,7 +78,8 @@ jobs:
         libfuzzer/*.o
 
   # -fanalyzer reads C only, and src/ has none yet: the job says so and
-  # passes. It is here for the C the bridge may grow.
+  # passes. It is here for the C the bridge may grow; the package's C++ is
+  # analysed by clang's analyzer in libfuzzer.yaml (tools/ci/analyze.sh).
   analyzers:
     uses: pedrobtz/r-actions/.github/workflows/analyzers.yml@v1
 

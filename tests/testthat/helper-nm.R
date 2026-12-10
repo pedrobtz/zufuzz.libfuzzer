@@ -24,3 +24,21 @@ skip_without_nm <- function() {
 shared_object <- function() {
   the$dll[["path"]]
 }
+
+# Where the global scope finds __sanitizer_cov_8bit_counters_init for a
+# process of the executable `exe`: "exe", the path of the first shared
+# object it needs (ldd's order) that defines it, or NA. Linux only (ldd).
+sancov_definer <- function(exe) {
+  sym <- "__sanitizer_cov_8bit_counters_init"
+  if (sym %in% names(defined_symbols(exe))) {
+    return("exe")
+  }
+  ldd <- system2("ldd", shQuote(exe), stdout = TRUE)
+  libs <- sub("^.*=> (\\S+) .*$", "\\1", grep("=> /", ldd, value = TRUE))
+  for (lib in libs) {
+    if (sym %in% names(defined_symbols(lib))) {
+      return(lib)
+    }
+  }
+  NA_character_
+}
