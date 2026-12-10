@@ -26,16 +26,24 @@ shared_object <- function() {
 }
 
 # Where the global scope finds __sanitizer_cov_8bit_counters_init for a
-# process of the executable `exe`: "exe", the path of the first shared
-# object it needs (ldd's order) that defines it, or NA. Linux only (ldd).
-sancov_definer <- function(exe) {
+# process of the executable `exe` started with `preload` in LD_PRELOAD:
+# "exe", else the first object that defines it in the order ld.so searches
+# them, the preloaded objects (the r-hub gcc-asan image's R and Rscript
+# preload libasan, #28) and then the ones `exe` needs (ldd's order); NA
+# when none does. Linux only (ldd). A preload entry that is not a path is
+# skipped: ld.so would search the library path for it, which ldd does not
+# tell.
+sancov_definer <- function(exe, preload = Sys.getenv("LD_PRELOAD")) {
   sym <- "__sanitizer_cov_8bit_counters_init"
   if (sym %in% names(defined_symbols(exe))) {
     return("exe")
   }
+  # ld.so splits LD_PRELOAD at spaces and colons.
+  pre <- unlist(strsplit(preload, "[: ]+"))
+  pre <- pre[grepl("/", pre, fixed = TRUE) & file.exists(pre)]
   ldd <- system2("ldd", shQuote(exe), stdout = TRUE)
   libs <- sub("^.*=> (\\S+) .*$", "\\1", grep("=> /", ldd, value = TRUE))
-  for (lib in libs) {
+  for (lib in c(pre, libs)) {
     if (sym %in% names(defined_symbols(lib))) {
       return(lib)
     }

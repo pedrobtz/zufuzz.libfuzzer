@@ -299,11 +299,12 @@ test_that("in an R with a sanitizer runtime, the check names where the callbacks
     fixed = TRUE
   ))
   # Which of the three reasons (#25), by where the registration call is
-  # defined, read with nm from R's executable and the shared objects it
-  # needs, in the order the global scope searches them: R's executable
-  # (clang's static ASan); a shared runtime, named by its path (GCC's
-  # libasan); or neither, so it resolves to the driving libFuzzer itself
-  # (a UBSan-only R, whose runtime defines no sancov callback).
+  # defined, read with nm from R's executable, the objects in LD_PRELOAD
+  # and the shared objects it needs, in the order the global scope searches
+  # them: R's executable (clang's static ASan); a shared runtime, named by
+  # its path (GCC's libasan, preloaded by the r-hub gcc-asan image, #28);
+  # or neither, so it resolves to the driving libFuzzer itself (a
+  # UBSan-only R, whose runtime defines no sancov callback).
   skip_without_nm()
   exe <- file.path(R.home("bin"), "exec", "R")
   definer <- sancov_definer(exe)
