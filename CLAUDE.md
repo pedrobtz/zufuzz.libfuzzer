@@ -394,7 +394,9 @@ Established by E4:
   when SIP is on; with SIP off on arm64, fatal to the arm64e `/bin/sh`).
   E4 adds the check's process decision in R (`-workers` alone and `-fork`
   with input files run inputs, #23) and, on the sanitizer jobs, the reason
-  it gives checked against `nm` on R's executable (#25).
+  it gives checked against `nm` on R's executable, then `LD_PRELOAD`, then
+  what the executable needs (#25, #28: the r-hub gcc-asan image preloads
+  libasan from its `R` and `Rscript` scripts).
 - `test-build.R` is E0's: `nm` on the loaded shared object (defined
   `LLVMFuzzerRunDriver` and `__sanitizer_cov_8bit_counters_init`, no
   `main`), the driver's `-help=1` output against the vendored

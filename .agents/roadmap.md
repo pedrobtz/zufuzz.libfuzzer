@@ -41,7 +41,7 @@ These come from zufuzz's roadmap and hold for every stage:
 | A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | [#19](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/19) | 2026-12-10 |
 | E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | [#22](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/22) | 2026-12-10 |
 | E4 | [Assurance](#stage-e4--assurance) | quick | [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7) | [#26](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/26) | 2026-12-10 |
-| E5 | [Full CI](#stage-e5--full-ci) | full | [#8](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/8) | | |
+| E5 | [Full CI](#stage-e5--full-ci) | full | [#8](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/8) | [#29](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/29) | 2026-12-10 |
 | E6 | [v0.1.0 readiness](#stage-e6--v010-readiness) | full | [#9](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/9) | | |
 | E7 | [Review](#stage-e7--review) | full | [#10](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/10) | | |
 <!-- markdownlint-enable MD013 MD060 -->
@@ -543,6 +543,23 @@ default branch's code.
   pull request's last commit.
 
 **Design.** zufuzz [§13][d13].
+
+**Outcome (2026-12-10).** The full set, dispatched on `main` at 8739d6c
+before any change, was green but for one job: `sanitizers / asan
+(gcc-asan)` failed at `test-preload.R`'s reason check (#28). The bridge
+was right (the sancov callbacks resolve to the `libasan.so.8` the r-hub
+gcc-asan image's `R` and `Rscript` put in `LD_PRELOAD`); the test's
+oracle, `sancov_definer()`, read only R's executable and what it needs.
+It now searches `LD_PRELOAD` in between, as ld.so does, with its own
+test. E4 had run on the quick profile, which has no ASan containers.
+The pull request's full profile was then green on every leg (R CMD
+check on macOS, Ubuntu release and oldrel, nosuggests, nold, the gcc16,
+clang and clang23 containers and the AFL++ leg; UBSan and ASan with gcc
+and clang, valgrind, LTO, rchk, `-fanalyzer`, cran-special, vendor;
+platforms on macOS and Ubuntu; libfuzzer; coverage), and so were
+gctorture at step 20 (dispatched), alloc-failure and mutation
+(dispatched on 8739d6c). cran-special's compiled-code findings are the
+excused `compiled code` warning, as designed.
 
 ## Stage E6 — v0.1.0 readiness
 
