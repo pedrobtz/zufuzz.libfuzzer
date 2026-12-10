@@ -646,7 +646,11 @@ since the package is never submitted.
 - **Comparison forwarding** (`__sanitizer_weak_hook_memcmp` and friends,
   synthetic `pc` per site) is code in this package's bridge, but its stage
   is zufuzz's [Stage 9][z9], which depends on E2 and holds the exit
-  criteria. It lands here as a pull request linked from zufuzz's #26.
+  criteria. It landed here on 2026-12-10, in the pull request linked from
+  zufuzz's #26: `zflf_forward_cmp()` in the R-free core, the hook in
+  `bridge.cpp`, the four fixtures and Gate B's nested prefix in
+  `tests/testthat/test-compare.R`, and the libFuzzer tables in
+  `tools/bridge/driver`.
 - **zutoml under the companion** is zufuzz's Stage 17, after E3.
 
 ## After 0.1.0
