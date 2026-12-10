@@ -559,7 +559,12 @@ and clang, valgrind, LTO, rchk, `-fanalyzer`, cran-special, vendor;
 platforms on macOS and Ubuntu; libfuzzer; coverage), and so were
 gctorture at step 20 (dispatched), alloc-failure and mutation
 (dispatched on 8739d6c). cran-special's compiled-code findings are the
-excused `compiled code` warning, as designed.
+excused `compiled code` warning, as designed. After the merge, the full
+set dispatched on the merge commit f90bdd0 was green:
+[R-CMD-check](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48483861931), [native-checks](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48483866953),
+[platforms](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48483873256), [libfuzzer](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48483879015),
+[alloc-failure](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48483883942), [mutation](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48483888877) and
+[coverage](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48483893984).
 
 ## Stage E6 — v0.1.0 readiness
 
