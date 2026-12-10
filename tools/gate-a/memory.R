@@ -64,17 +64,24 @@ p <- processx::process$new(
 # falls while what the process holds does not (seen: 82 MB to 7 MB in two
 # minutes of the same parent).
 memory_kb <- function(pid) {
-  status <- file.path("/proc", pid, "status")
-  if (file.exists(status)) {
-    line <- grep("^VmRSS:", readLines(status, warn = FALSE), value = TRUE)
+  # The process can end between any two of these calls; NA ends sampling.
+  if (dir.exists("/proc")) {
+    status <- tryCatch(
+      readLines(file.path("/proc", pid, "status"), warn = FALSE),
+      error = function(e) character()
+    )
+    line <- grep("^VmRSS:", status, value = TRUE)
     return(if (length(line)) as.numeric(gsub("[^0-9]", "", line)) else NA_real_)
   }
-  v <- suppressWarnings(system2(
-    "footprint",
-    c("--format", "bytes", "--noCategories", "-p", pid),
-    stdout = TRUE,
-    stderr = FALSE
-  ))
+  v <- tryCatch(
+    suppressWarnings(system2(
+      "footprint",
+      c("--format", "bytes", "--noCategories", "-p", pid),
+      stdout = TRUE,
+      stderr = FALSE
+    )),
+    error = function(e) character()
+  )
   hit <- regmatches(v, regexec("Footprint: ([0-9.]+) (B|KB|MB|GB)", v))
   hit <- Filter(length, hit)
   if (!length(hit)) {
@@ -85,7 +92,8 @@ memory_kb <- function(pid) {
 }
 fds <- function(pid) {
   d <- file.path("/proc", pid, "fd")
-  if (dir.exists(d)) length(list.files(d)) else NA_integer_
+  n <- tryCatch(length(list.files(d)), error = function(e) NA_integer_)
+  if (dir.exists("/proc") && isTRUE(n > 0L)) n else NA_integer_
 }
 # Each error's job ends in libFuzzer's "deadly signal" report, which the
 # parent copies from the job's log as it collects it.
