@@ -572,7 +572,12 @@ set dispatched on the merge commit f90bdd0 was green:
 sub-issue of
 [v0.1.0](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/1).
 
-**Depends on.** E5.
+**Depends on.** E5; zufuzz's [Stage 9][z9] (the comparison forwarding,
+below under Owned elsewhere).
+
+**When.** 2026-12-10: E6 runs inside zufuzz's [Stage 20][z20], after
+zufuzz's Stage 9 has landed its comparison forwarding here, so 0.1.0 is
+tagged once on a final feature set (zufuzz [design §13][d13]).
 
 **CI.** `full` (always).
 
@@ -585,7 +590,7 @@ no `cran-comments.md`.
 - `Version: 0.1.0` and the matching `NEWS.md` heading.
 - `urlchecker::url_check()` and `spelling::spell_check_package()` clean.
 - Drop `Remotes:` if zufuzz is on CRAN by then; otherwise zufuzz must be
-  resolvable from the universe (see Blocking open questions).
+  resolvable from the universe (zufuzz [design §13][d13]).
 - Tag `0.1.0` on the release commit and publish the GitHub release
   `zufuzz.libfuzzer 0.1.0` with the `NEWS.md` section.
 - Add the package to `pedrobtz/pedrobtz.r-universe.dev`'s `packages.json`
@@ -673,11 +678,11 @@ since the package is never submitted.
 
 ## Blocking open questions
 
-- **How r-universe resolves `Depends: zufuzz` before zufuzz is on CRAN**
-  blocks E6. zufuzz's Stage 20 releases both packages together, and zufuzz
-  is not in `packages.json` today. Either zufuzz is accepted by CRAN first,
-  or it is added to the universe too. The decision belongs in zufuzz's
-  design §13.
+None. The last one, how r-universe resolves `Depends: zufuzz` before
+zufuzz is on CRAN, was answered 2026-12-10 in zufuzz's
+[design §13][d13] ("Release order of the two packages"): zufuzz enters `pedrobtz.r-universe.dev` from its default
+branch, moving to `*release` at its 0.1.0 tag, with the `packages.json`
+edit in zufuzz's Stage 20 at the latest.
 
 [zrm]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/roadmap.md#companion-track--zufuzzlibfuzzer
 [z9]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/roadmap.md#stage-9--comparison-tracing-companion-engine

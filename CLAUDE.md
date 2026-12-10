@@ -57,7 +57,9 @@ libFuzzer's "Loaded N modules" line; its Docker criterion moved to zufuzz
 Stage 10 (roadmap, deviation). E4 (2026-12-10) completes
 `.agents/assurance.md`: clang's static analyzer, alloc-failure and
 mutation are wired, and the bridge's R-free core is tested against
-libFuzzer itself (`tools/bridge/driver`). Next is E5.
+libFuzzer itself (`tools/bridge/driver`). E5 (Full CI) is done (2026-12-10). E6 waits
+for zufuzz's Stage 20, which it runs inside, after zufuzz's Stage 9 lands
+its comparison forwarding here (zufuzz design §13).
 `DESCRIPTION` has `Depends: zufuzz` with `Remotes: pedrobtz/zufuzz` while
 zufuzz is not on CRAN.
 
