@@ -5,6 +5,9 @@
 # then ZUFUZZ_CLANG links clang's libclang_rt.fuzzer archive instead, shown
 # by nm. GCC gates the LLVM pin (zufuzz design §16 item 8). One Ubuntu job;
 # macOS is R-CMD-check's leg (Apple clang), and there is no Windows build.
+# Stage E4 adds two short jobs: clang's static analyzer over the package's
+# C++ (tools/ci/analyze.sh) and the bridge's R-free core against libFuzzer
+# (tools/bridge/driver).
 on:
   # No `push:`: a pull request already checks its merge with main.
   # `labeled`/`unlabeled` so that a CI label reruns it.
@@ -69,3 +72,43 @@ jobs:
 
       - name: Build checks
         run: sh tools/ci/libfuzzer-linux.sh
+
+  # Stage E4: the analyzers check for the package's C++ (#12), which
+  # r-actions' analyzers.yml cannot read (C only): clang's static analyzer
+  # over bridge.cpp, bridge_core.cpp and preload.cpp, every finding an
+  # error, and a canary it must report (tools/ci/analyze.sh).
+  clang-analyzer:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.docs-only != 'true' }}
+    runs-on: ubuntu-latest
+    name: clang static analyzer (Ubuntu)
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+
+      - name: Analyze
+        run: sh tools/ci/analyze.sh
+
+  # Stage E4: the bridge's R-free core against libFuzzer itself
+  # (tools/bridge/driver, #14, #23), under ASan and UBSan. mutation.yaml
+  # runs the same driver against each mutant of the core.
+  bridge-core:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.docs-only != 'true' }}
+    runs-on: ubuntu-latest
+    name: bridge core against libFuzzer (Ubuntu, ASan and UBSan)
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build and run the driver
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          make -C tools/bridge driver CXX=clang++ \
+            CXXFLAGS="-g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          tools/bridge/driver
