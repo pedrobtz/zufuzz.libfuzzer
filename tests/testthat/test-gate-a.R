@@ -716,7 +716,7 @@ test_that("Gate A (ASan preloaded): each input runs once, and twice only with -d
     log <- file.path(wd, "inputs.log")
     res <- run_harness(
       "harness-keep.R",
-      c(input_files(wd, list(charToRaw("a"), charToRaw("b"))), flags),
+      c(input_files(wd, lapply(c("a", "b", "c"), charToRaw)), flags),
       env = c(env, ZUFLF_TEST_LOG = log),
       wd = wd,
       corpus = FALSE
@@ -724,10 +724,14 @@ test_that("Gate A (ASan preloaded): each input runs once, and twice only with -d
     expect_identical(res$status, 0L)
     readLines(log)
   }
-  # Every input keeps 1 MB, so each ends with more mallocs than frees. By
-  # default (the companion's leading -detect_leaks=0) each runs once; a
-  # harness's own -detect_leaks=1, later in argv, wins and brings back
-  # libFuzzer's second run of each (#20).
-  expect_identical(ran(character()), c("a", "b"))
-  expect_identical(ran("-detect_leaks=1"), c("a", "a", "b", "b"))
+  # Every input keeps 1 MB, so it ends with more mallocs than frees unless
+  # a collection during it freed more (seen once, for the first input, on
+  # rcnst). By default (the companion's leading -detect_leaks=0) each runs
+  # once; a harness's own -detect_leaks=1, later in argv, wins and brings
+  # back libFuzzer's second run of an input, never a third (#20).
+  expect_identical(ran(character()), c("a", "b", "c"))
+  twice <- rle(ran("-detect_leaks=1"))
+  expect_identical(twice$values, c("a", "b", "c"))
+  expect_true(all(twice$lengths %in% 1:2))
+  expect_gt(sum(twice$lengths), 3L)
 })
