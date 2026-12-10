@@ -505,7 +505,12 @@ whose oracle is libFuzzer's own `ParseFlags()` and `PrintModuleInfo()`
 (#14); decisions in the design. The driver found that the startup check
 misjudged which processes run inputs (#23), a bug fixed here with its
 tests rather than a feature. Of the native-coverage gaps, #25 is closed
-here and #24 moved under "After 0.1.0".
+here and #24 moved under "After 0.1.0". Mutation's first run killed 62
+of 74 mutants (#27): `check_tee()` now drives `zflf_tee_copy()` through a
+bad input descriptor, EINTR on reads and writes, a write that returns 0
+and short writes, scripted through the driver's own `read()` and
+`write()`, killing the six non-equivalent survivors; the other six are
+equivalent.
 
 ## Stage E5 — Full CI
 

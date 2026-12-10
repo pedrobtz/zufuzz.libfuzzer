@@ -265,6 +265,16 @@ into zufuzz's design when it next changes:
   frames to `std::terminate()`; `src/libfuzzer/` is never patched, so
   those positions are findings nobody can fix. The bridge allocates with
   `calloc()` and `strdup()`, never `new`, so all of it is swept.
+- **The tee's fault paths are tested with read() and write() scripted**
+  (E4, 2026-12-10, #27): mutation's first run left four non-equivalent
+  survivors in `zflf_tee_copy()`'s EINTR and short-write handling, which
+  files and pipes never reach on demand (a Linux pipe never splits a
+  4096-byte write). `tools/bridge/driver` defines `read()` and `write()`
+  itself and scripts EINTR, a zero return and short writes on the copy's
+  two descriptors, the other calls passing to the C library; signals and
+  timers would kill the same mutants only by timing. Fixed in E4 before
+  merging rather than deferred, so the stage closes with no live
+  survivor; the six others are equivalent.
 
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md
 [s0]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md#0-goal-and-the-model-we-are-copying

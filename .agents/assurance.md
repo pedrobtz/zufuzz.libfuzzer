@@ -61,7 +61,14 @@ call to r-actions.
 - **mutation** mutates `src/bridge_core.cpp` against
   `tools/bridge/driver` (dispatch, and pull requests that change either).
   The rest of `bridge.cpp` calls R or ends the process; Mull needs an
-  executable to kill a mutant, so the R suite stays its test.
+  executable to kill a mutant, so the R suite stays its test. The first
+  run (2026-12-10) killed 62 of 74; the six non-equivalent survivors, all
+  in the tee's EINTR and short-write handling, were killed by the
+  scripted-fault checks of #27. The six equivalent ones: the saturation
+  bound `> 255` as `>= 255` (line 22), the `-jobs` default's `> 0` on an
+  unsigned value and the `<` of its minimum (166, 167), and three in the
+  tee's loop bounds (205, 210, 216) where a zero-byte write or copy
+  changes nothing.
 
 ## Boundaries
 
@@ -95,7 +102,7 @@ One row per boundary the package crosses. An oracle knows the answer:
 | the startup check's report | libFuzzer's Loaded line in the same stderr: the bridge's native count is M minus the sites, and its warning names where the global scope resolves the sancov registration (the ASan runtime, or the driving libFuzzer when no target is instrumented) | tests/testthat/test-preload.R |
 | which processes run inputs, for the startup check (E4, #23) | libFuzzer's own `ParseFlags()` (the vendored `FuzzerDriver.cpp`, included) on random argv, then `FuzzerDriver()`'s order of decisions on the flags it parsed, plus a named case per way E3 misjudged; in R, `-workers` alone and `-fork` with input files turn the check on under Configuration B | tools/bridge/driver (libfuzzer.yaml); tests/testthat/test-preload.R |
 | libFuzzer's `INFO: Loaded` line, read by the bridge (E4) | what the vendored libFuzzer's own `TracePC::PrintModuleInfo()` prints for 1 to 12 registered modules of sizes either side of a page, alone and amid other lines | tools/bridge/driver |
-| stderr through the startup check's tee (E4) | the bytes themselves: files of 0 to 200 000 bytes copied whole, the first 65 535 kept, and kept in full when the write end fails | tools/bridge/driver |
+| stderr through the startup check's tee (E4) | the bytes themselves: files of 0 to 200 000 bytes copied whole, the first 65 535 kept, and kept in full when the write end fails; with read() and write() scripted (#27), a bad input descriptor ends the copy, EINTR is retried on either side, a write that returns 0 gives up its chunk, and a short write is continued | tools/bridge/driver |
 | the sidecar beside a finding's artifact | zufuzz's writer, reached through the bridge: `engine` is `libfuzzer` and `sha1` the fixture's input's; its fingerprint equals run-once's for the same bytes | tests/testthat/test-bridge.R; tests/testthat/test-gate.R |
 | `DYLD_INSERT_LIBRARIES` on macOS | the outcome recorded, not worked around, with SIP's state in the log: with SIP on the preload does not drive (removed before R starts) and the campaign runs to its budget; with SIP off on arm64, dyld refuses the arm64 object in the arm64e `/bin/sh` and ends it | tests/testthat/test-preload.R (macOS legs) |
 <!-- markdownlint-enable MD013 -->

@@ -13,7 +13,9 @@
 //                parsed;
 //   tee copy     zflf_tee_copy() over files of 0 to 200,000 bytes, against
 //                the bytes themselves, at the 64 KiB it keeps and either side
-//                of it, and with a write end that fails.
+//                of it, and with a write end that fails; then with read()
+//                and write() scripted (#27): a bad input descriptor, EINTR
+//                on either side, writes that return 0 and short writes.
 //
 //   make -C tools/bridge driver && tools/bridge/driver
 //
@@ -27,10 +29,12 @@
 
 #include "../../src/bridge_core.h"
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cinttypes>
 #include <csignal>
 #include <cstdio>
@@ -45,6 +49,98 @@ extern "C" {
 void __sanitizer_cov_8bit_counters_init(uint8_t *start, uint8_t *stop);
 void __sanitizer_cov_pcs_init(const uintptr_t *pcs_beg,
                               const uintptr_t *pcs_end);
+}
+
+// -- scripted read() and write() (#27) ----------------------------------------
+//
+// The driver defines read() and write() itself, so the calls bridge_core.o
+// makes land here. On the one descriptor a script names, each call takes
+// the script's next step, then `then` once the steps run out; on any other
+// descriptor, and with no script, the call is the C library's. A step that
+// passes the call on leaves errno as the C library leaves it, so an EINTR
+// stays in errno through the successful calls after it, as it does in a
+// real process. `limit` caps the bytes passed on, so a copy that repeats
+// itself ends instead of filling the disk.
+
+namespace {
+
+enum class step { pass, eintr, zero, shorter };
+
+struct fault {
+    step what;
+    size_t n;
+};
+
+struct script {
+    bool on = false;
+    int fd = -1;
+    std::vector<fault> steps;
+    size_t next = 0;
+    fault then{step::pass, 0};
+    size_t limit = (size_t) -1;
+    size_t passed = 0;
+    size_t calls = 0;
+};
+
+script read_script, write_script;
+
+// The C library's read() or write(), found past the driver's own.
+template <typename F> F libc_fn(const char *name) {
+    int saved = errno;
+    F fn = (F) dlsym(RTLD_NEXT, name);
+    errno = saved;
+    if (fn == nullptr) {
+        abort();
+    }
+    return fn;
+}
+
+// One call on descriptor `fd` for `n` bytes, `libc(m)` making the real call
+// for m bytes.
+template <typename Call> ssize_t scripted(script &s, int fd, size_t n, Call libc) {
+    if (!s.on || fd != s.fd) {
+        return libc(n);
+    }
+    s.calls++;
+    fault f = s.next < s.steps.size() ? s.steps[s.next++] : s.then;
+    switch (f.what) {
+    case step::eintr:
+        errno = EINTR;
+        return -1;
+    case step::zero:
+        return 0;
+    case step::shorter:
+        n = n < f.n ? n : f.n;
+        break;
+    case step::pass:
+        break;
+    }
+    if (s.passed >= s.limit) {
+        errno = EFBIG;
+        return -1;
+    }
+    n = n < s.limit - s.passed ? n : s.limit - s.passed;
+    ssize_t got = libc(n);
+    if (got > 0) {
+        s.passed += (size_t) got;
+    }
+    return got;
+}
+
+} // namespace
+
+extern "C" ssize_t read(int fd, void *buf, size_t n) {
+    using fn = ssize_t (*)(int, void *, size_t);
+    static const fn libc = libc_fn<fn>("read");
+    return scripted(read_script, fd, n,
+                    [&](size_t m) { return libc(fd, buf, m); });
+}
+
+extern "C" ssize_t write(int fd, const void *buf, size_t n) {
+    using fn = ssize_t (*)(int, const void *, size_t);
+    static const fn libc = libc_fn<fn>("write");
+    return scripted(write_script, fd, n,
+                    [&](size_t m) { return libc(fd, buf, m); });
 }
 
 namespace {
@@ -450,6 +546,147 @@ void check_tee_one(size_t n, size_t cap, bool broken_out) {
     }
 }
 
+// -- tee copy under scripted faults (#27) ----------------------------------
+
+extern "C" void tee_hung(int) {
+    static const char text[] = "FAIL: tee: a scripted copy did not return\n";
+    (void) !write(1, text, sizeof text - 1);
+    _exit(1);
+}
+
+std::string file_bytes(const std::string &path) {
+    std::string bytes;
+    int fd = open(path.c_str(), O_RDONLY);
+    char buf[4096];
+    ssize_t got;
+    while ((got = read(fd, buf, sizeof buf)) > 0) {
+        bytes.append(buf, (size_t) got);
+    }
+    close(fd);
+    return bytes;
+}
+
+// One copy of `n` bytes from a file to a file, kept up to 64 KiB, with
+// the reads and writes scripted. `want_out` is what the output file must
+// hold; the kept text is always the input's first bytes.
+void check_tee_scripted(const std::string &what, size_t n,
+                        std::vector<fault> reads, fault reads_then,
+                        std::vector<fault> writes, fault writes_then,
+                        bool out_empty) {
+    std::string bytes(n, '\0');
+    for (auto &c : bytes) {
+        c = (char) (1 + below(255));
+    }
+    std::string in_path = temp_file(bytes);
+    std::string out_path = temp_file("");
+    int in = open(in_path.c_str(), O_RDONLY);
+    int out = open(out_path.c_str(), O_WRONLY | O_TRUNC);
+    const size_t cap = 65536;
+    std::vector<char> keep(cap + 1, 'Z');
+    size_t used = 12345;
+
+    read_script = script();
+    read_script.fd = in;
+    read_script.steps = std::move(reads);
+    read_script.then = reads_then;
+    write_script = script();
+    write_script.fd = out;
+    write_script.steps = std::move(writes);
+    write_script.then = writes_then;
+    write_script.limit = 4 * n + 4096; // a copy that repeats itself ends
+    read_script.on = write_script.on = true;
+    alarm(10);
+    zflf_tee_copy(in, out, keep.data(), cap, &used);
+    alarm(0);
+    read_script.on = write_script.on = false;
+    size_t read_steps = read_script.next;
+    size_t write_steps = write_script.next;
+
+    close(in);
+    close(out);
+    std::string written = file_bytes(out_path);
+    unlink(in_path.c_str());
+    unlink(out_path.c_str());
+    std::string where = "tee, " + what;
+    if (read_steps < read_script.steps.size() ||
+        write_steps < write_script.steps.size()) {
+        fail(where + ": the copy stopped before its scripted faults ran out");
+    }
+    if (written != (out_empty ? std::string() : bytes)) {
+        fail(where + ": wrote " + std::to_string(written.size()) +
+             " bytes, want " + std::to_string(out_empty ? 0 : n));
+    }
+    size_t want = n < cap - 1 ? n : cap - 1;
+    if (used != want || memcmp(keep.data(), bytes.data(), want) != 0 ||
+        keep[want] != '\0') {
+        fail(where + ": kept " + std::to_string(used) + " bytes, want the " +
+             std::to_string(want) + " first");
+    }
+}
+
+void check_tee_faults(void) {
+    signal(SIGALRM, tee_hung);
+    const fault pass{step::pass, 0};
+    const fault eintr{step::eintr, 0};
+    const fault zero{step::zero, 0};
+
+    // A read error other than EINTR ends the copy: a bad descriptor.
+    {
+        std::string out_path = temp_file("");
+        int out = open(out_path.c_str(), O_WRONLY | O_TRUNC);
+        char keep[16];
+        memset(keep, 'Z', sizeof keep);
+        size_t used = 12345;
+        alarm(10);
+        zflf_tee_copy(-1, out, keep, sizeof keep, &used);
+        alarm(0);
+        close(out);
+        std::string written = file_bytes(out_path);
+        unlink(out_path.c_str());
+        if (used != 0 || keep[0] != '\0' || !written.empty()) {
+            fail("tee, bad input descriptor: kept " + std::to_string(used) +
+                 " and wrote " + std::to_string(written.size()) +
+                 " bytes, want none");
+        }
+    }
+
+    // An interrupted read is retried, and the errno it leaves behind is
+    // no error for the successful reads after it, nor for the end of the
+    // input: 10,000 bytes are reads of 4096, 4096 and 1808, then the end.
+    check_tee_scripted("EINTR on reads", 10000,
+                       {eintr, pass, eintr, eintr, pass, pass, eintr}, pass,
+                       {}, pass, false);
+    {
+        std::vector<fault> alternate;
+        for (int i = 0; i < 19; i++) { // 18 reads of data, then the end
+            alternate.push_back(eintr);
+            alternate.push_back(pass);
+        }
+        check_tee_scripted("EINTR before each read", 70000, alternate, pass,
+                           {}, pass, false);
+    }
+
+    // An interrupted write is retried, and its errno is no error for the
+    // successful writes after it.
+    check_tee_scripted("EINTR on writes", 10000, {}, pass,
+                       {eintr, pass, eintr, eintr, pass, pass}, pass, false);
+
+    // A write that makes no progress gives up that chunk, so the copy ends
+    // however long the write end stays stuck, an earlier EINTR or not.
+    check_tee_scripted("writes return 0 after an EINTR", 10000, {}, pass,
+                       {eintr}, zero, true);
+
+    // A short write is continued from where it stopped, for the rest of
+    // the chunk only.
+    check_tee_scripted("short writes", 10000, {}, pass,
+                       {{step::shorter, 1000}, pass, {step::shorter, 1},
+                        {step::shorter, 4000}, pass, {step::shorter, 2047}},
+                       pass, false);
+    check_tee_scripted("short writes after an EINTR", 10000, {eintr}, pass,
+                       {eintr, {step::shorter, 100}, eintr, pass}, pass,
+                       false);
+}
+
 void check_tee(void) {
     static const size_t sizes[] = {0,     1,     4095,  4096,  4097,  65534,
                                    65535, 65536, 65537, 70000, 200000};
@@ -463,6 +700,7 @@ void check_tee(void) {
             check_tee_one(n, cap, false);
         }
     }
+    check_tee_faults();
 }
 
 } // namespace
