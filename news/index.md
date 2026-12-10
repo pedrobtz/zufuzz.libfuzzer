@@ -2,6 +2,16 @@
 
 ## zufuzz.libfuzzer 0.0.0.9000
 
+- Comparison forwarding (zufuzz’s Stage 9, pedrobtz/zufuzz#26). The
+  bridge installs a hook through zufuzz’s `zufuzz_set_cmp_hook()`, and
+  turns the hints of zufuzz’s comparison sites into libFuzzer’s
+  `__sanitizer_weak_hook_memcmp`, `__sanitizer_weak_hook_memmem` and
+  `__sanitizer_cov_trace_cmp8`, with a synthetic `pc` per site. A string
+  compared with `==`, looked up with `%in%` or
+  [`switch()`](https://rdrr.io/r/base/switch.html), or searched for with
+  a fixed [`grepl()`](https://rdrr.io/r/base/grep.html) is solved in a
+  few thousand executions. It needs zufuzz 0.0.0.9001.
+
 - The startup check now runs in exactly the processes where libFuzzer’s
   driver runs inputs. It reads the flags the way libFuzzer’s own
   `ParseFlags()` does
