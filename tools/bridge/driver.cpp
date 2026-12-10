@@ -15,7 +15,12 @@
 //                the bytes themselves, at the 64 KiB it keeps and either side
 //                of it, and with a write end that fails; then with read()
 //                and write() scripted (#27): a bad input descriptor, EINTR
-//                on either side, writes that return 0 and short writes.
+//                on either side, writes that return 0 and short writes;
+//   compare      zflf_forward_cmp() (zufuzz Stage 9) into libFuzzer's own
+//                comparison hooks, read back from the tables its mutator
+//                draws from (TORCW, TORC8, MMT), and into recorders for
+//                what libFuzzer keeps no trace of: equal operands, the
+//                64-byte word, the pc and the refusals.
 //
 //   make -C tools/bridge driver && tools/bridge/driver
 //
@@ -49,6 +54,12 @@ extern "C" {
 void __sanitizer_cov_8bit_counters_init(uint8_t *start, uint8_t *stop);
 void __sanitizer_cov_pcs_init(const uintptr_t *pcs_beg,
                               const uintptr_t *pcs_end);
+void __sanitizer_weak_hook_memcmp(void *caller_pc, const void *s1,
+                                  const void *s2, size_t n, int result);
+void __sanitizer_weak_hook_memmem(void *called_pc, const void *s1,
+                                  size_t len1, const void *s2, size_t len2,
+                                  void *result);
+void __sanitizer_cov_trace_cmp8(uint64_t Arg1, uint64_t Arg2);
 }
 
 // -- scripted read() and write() (#27) ----------------------------------------
@@ -709,6 +720,207 @@ void check_tee(void) {
 #define ZFLF_DRIVER_RUNS_DEFAULT 200000
 #endif
 
+// -- compare (zufuzz Stage 9) --------------------------------------------------
+
+struct recorded_cmp {
+    int calls = 0;
+    void *pc = nullptr;
+    std::vector<uint8_t> a, b;
+    size_t n = 0;
+    int result = 0;
+    uint64_t x = 0, y = 0;
+};
+recorded_cmp rec_cmp;
+
+void rec_memcmp(void *pc, const void *s1, const void *s2, size_t n,
+                int result) {
+    rec_cmp.calls++;
+    rec_cmp.pc = pc;
+    rec_cmp.a.assign((const uint8_t *) s1, (const uint8_t *) s1 + n);
+    rec_cmp.b.assign((const uint8_t *) s2, (const uint8_t *) s2 + n);
+    rec_cmp.n = n;
+    rec_cmp.result = result;
+}
+
+void rec_memmem(void *pc, const void *s1, size_t len1, const void *s2,
+                size_t len2, void *) {
+    rec_cmp.calls++;
+    rec_cmp.pc = pc;
+    rec_cmp.a.assign((const uint8_t *) s1, (const uint8_t *) s1 + len1);
+    rec_cmp.b.assign((const uint8_t *) s2, (const uint8_t *) s2 + len2);
+}
+
+void rec_cmp8(uint64_t x, uint64_t y) {
+    rec_cmp.calls++;
+    rec_cmp.x = x;
+    rec_cmp.y = y;
+}
+
+std::vector<uint8_t> bytes_of(const std::string &s) {
+    return std::vector<uint8_t>(s.begin(), s.end());
+}
+
+// libFuzzer's word of `v`, zero-padded to `n`.
+fuzzer::Word word_of(std::vector<uint8_t> v, size_t n) {
+    v.resize(n, 0);
+    return fuzzer::Word(v.data(), n);
+}
+
+bool torcw_has(const fuzzer::Word &a, const fuzzer::Word &b) {
+    for (size_t i = 0; i < fuzzer::TPC.TORCW.kSize; i++) {
+        auto p = fuzzer::TPC.TORCW.Get(i);
+        if (p.A == a && p.B == b) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool mmt_has(const fuzzer::Word &w) {
+    for (size_t i = 0; i < fuzzer::TPC.MMT.kSize; i++) {
+        if (fuzzer::TPC.MMT.MemMemWords[i] == w) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// libFuzzer's hooks act only inside the user callback, so the flag is on
+// only around a forwarding call: under ASan, every memcmp() the driver
+// makes itself (vector and Word comparisons) is intercepted and reaches
+// the same hook, and would overwrite the slots being checked.
+void forward_live(const zflf_cmp_hooks *hooks, int kind, uint32_t site,
+                  const void *a, size_t an, const void *b, size_t bn) {
+    fuzzer::RunningUserCallback = true;
+    zflf_forward_cmp(hooks, kind, site, a, an, b, bn);
+    fuzzer::RunningUserCallback = false;
+}
+
+void check_compare(long runs) {
+    zflf_cmp_hooks real = {&__sanitizer_weak_hook_memcmp,
+                           &__sanitizer_weak_hook_memmem,
+                           &__sanitizer_cov_trace_cmp8, 0x10000};
+    zflf_cmp_hooks rec = {&rec_memcmp, &rec_memmem, &rec_cmp8, 0x20000};
+
+    // Unequal strings of random lengths and bytes: libFuzzer keeps the
+    // pair as two words of the longer length (at most 64), the shorter
+    // padded with zeros, and the recorder sees the same, at base + site.
+    for (long r = 0; r < runs; r++) {
+        size_t an = below(3) == 0 ? below(4) : below(100);
+        size_t bn = below(3) == 0 ? an : below(100);
+        std::vector<uint8_t> a(an), b(bn);
+        for (auto &c : a) c = (uint8_t) (below(4) == 0 ? 0 : next());
+        for (auto &c : b) c = (uint8_t) (below(4) == 0 ? 0 : next());
+        if (below(4) == 0) {
+            b = a;
+            bn = an;
+        }
+        uint32_t site = below(1u << 20);
+        bool equal = a == b;
+        size_t n = std::min(std::max(an, bn), (size_t) ZFLF_CMP_WORD);
+        rec_cmp = recorded_cmp();
+        zflf_forward_cmp(&rec, ZFLF_CMP_BYTES, site, a.data(), an, b.data(),
+                         bn);
+        if (equal) {
+            if (rec_cmp.calls != 0) {
+                fail("compare: equal operands were forwarded");
+            }
+            continue;
+        }
+        std::vector<uint8_t> wa = a, wb = b;
+        wa.resize(n, 0);
+        wb.resize(n, 0);
+        if (rec_cmp.calls != 1 || rec_cmp.n != n || rec_cmp.a != wa ||
+            rec_cmp.b != wb || rec_cmp.result == 0 ||
+            rec_cmp.pc != (void *) (uintptr_t) (0x20000 + site)) {
+            fail("compare: bytes of " + std::to_string(an) + " and " +
+                 std::to_string(bn) + " not forwarded as two " +
+                 std::to_string(n) + "-byte words at base + site");
+        }
+        // libFuzzer ignores a memcmp of one byte.
+        if (n > 1 && wa != wb) {
+            forward_live(&real, ZFLF_CMP_BYTES, site, a.data(), an, b.data(),
+                         bn);
+            if (!torcw_has(word_of(a, n), word_of(b, n))) {
+                fail("compare: libFuzzer's TORCW does not hold the pair");
+            }
+        }
+    }
+
+    // The case the padding is for: a shorter input against the magic
+    // value; the word libFuzzer can insert is the whole of it.
+    forward_live(&real, ZFLF_CMP_BYTES, 7, "abc", 3, "zufuzz-secret", 13);
+    if (!torcw_has(word_of(bytes_of("abc"), 13),
+                   word_of(bytes_of("zufuzz-secret"), 13))) {
+        fail("compare: \"zufuzz-secret\" is not in libFuzzer's TORCW");
+    }
+    // Trailing zeros against padding: the words agree, the operands do
+    // not, so the result must not be 0 (libFuzzer drops a 0).
+    rec_cmp = recorded_cmp();
+    zflf_forward_cmp(&rec, ZFLF_CMP_BYTES, 0, "ab\0", 3, "ab", 2);
+    if (rec_cmp.calls != 1 || rec_cmp.result == 0) {
+        fail("compare: a difference only in length was dropped");
+    }
+
+    // The word size straddled: 63 and 64 bytes go whole, 65 is cut to 64.
+    for (size_t len = 63; len <= 65; len++) {
+        std::vector<uint8_t> big(len, 'z');
+        rec_cmp = recorded_cmp();
+        zflf_forward_cmp(&rec, ZFLF_CMP_BYTES, 0, "a", 1, big.data(), len);
+        size_t want = len < 64 ? len : 64;
+        big.resize(want);
+        if (rec_cmp.calls != 1 || rec_cmp.n != want || rec_cmp.b != big) {
+            fail("compare: a " + std::to_string(len) +
+                 "-byte operand was not sent as " + std::to_string(want));
+        }
+    }
+
+    // memmem: the needle reaches libFuzzer's MMT, whole.
+    forward_live(&real, ZFLF_CMP_MEMMEM, 3, "hay", 3, "zufuzz-needle", 13);
+    if (!mmt_has(fuzzer::Word((const uint8_t *) "zufuzz-needle", 13))) {
+        fail("compare: the needle is not in libFuzzer's MMT");
+    }
+    rec_cmp = recorded_cmp();
+    zflf_forward_cmp(&rec, ZFLF_CMP_MEMMEM, 3, "hay", 3, "", 0);
+    if (rec_cmp.calls != 0) {
+        fail("compare: an empty needle was forwarded");
+    }
+    zflf_forward_cmp(&rec, ZFLF_CMP_MEMMEM, 5, "hay", 3, "ne", 2);
+    if (rec_cmp.calls != 1 || rec_cmp.a != bytes_of("hay") ||
+        rec_cmp.b != bytes_of("ne") ||
+        rec_cmp.pc != (void *) (uintptr_t) (0x20000 + 5)) {
+        fail("compare: memmem's haystack, needle or pc changed");
+    }
+
+    // Integers: the pair reaches TORC8 at its xor, signed values intact.
+    for (long r = 0; r < runs; r++) {
+        int64_t x = (int64_t) next(), y = (int64_t) next();
+        if (below(4) == 0) {
+            x = (int64_t) below(1000) - 500;
+        }
+        forward_live(&real, ZFLF_CMP_INT, 0, &x, 8, &y, 8);
+        auto p = fuzzer::TPC.TORC8.Get((uint64_t) x ^ (uint64_t) y);
+        if (p.A != (uint64_t) x || p.B != (uint64_t) y) {
+            fail("compare: TORC8 does not hold the integer pair");
+        }
+    }
+
+    // Refusals: a wrong size, an unknown kind, a missing hook, no hooks.
+    int64_t x = 1, y = 2;
+    rec_cmp = recorded_cmp();
+    zflf_forward_cmp(&rec, ZFLF_CMP_INT, 0, &x, 4, &y, 8);
+    zflf_forward_cmp(&rec, 0, 0, "a", 1, "b", 1);
+    zflf_forward_cmp(&rec, 4, 0, "a", 1, "b", 1);
+    if (rec_cmp.calls != 0) {
+        fail("compare: a malformed hint was forwarded");
+    }
+    zflf_cmp_hooks none = {nullptr, nullptr, nullptr, 0};
+    zflf_forward_cmp(&none, ZFLF_CMP_BYTES, 0, "a", 1, "b", 1);
+    zflf_forward_cmp(&none, ZFLF_CMP_MEMMEM, 0, "a", 1, "b", 1);
+    zflf_forward_cmp(&none, ZFLF_CMP_INT, 0, &x, 8, &y, 8);
+    zflf_forward_cmp(nullptr, ZFLF_CMP_BYTES, 0, "a", 1, "b", 1);
+}
+
 int main(void) {
     long runs = ZFLF_DRIVER_RUNS_DEFAULT;
     if (const char *e = getenv("ZFLF_DRIVER_RUNS")) {
@@ -726,5 +938,7 @@ int main(void) {
     puts("ok: runs inputs");
     check_tee();
     puts("ok: tee copy");
+    check_compare(runs);
+    puts("ok: compare");
     return 0;
 }

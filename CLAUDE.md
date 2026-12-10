@@ -57,7 +57,8 @@ libFuzzer's "Loaded N modules" line; its Docker criterion moved to zufuzz
 Stage 10 (roadmap, deviation). E4 (2026-12-10) completes
 `.agents/assurance.md`: clang's static analyzer, alloc-failure and
 mutation are wired, and the bridge's R-free core is tested against
-libFuzzer itself (`tools/bridge/driver`). E5 (Full CI) is done (2026-12-10). E6 waits
+libFuzzer itself (`tools/bridge/driver`). E5 (Full CI) is done (2026-12-10). zufuzz's Stage 9 landed its
+comparison forwarding here (2026-12-10). E6 waits
 for zufuzz's Stage 20, which it runs inside, after zufuzz's Stage 9 lands
 its comparison forwarding here (zufuzz design §13).
 `DESCRIPTION` has `Depends: zufuzz` with `Remotes: pedrobtz/zufuzz` while
@@ -154,16 +155,23 @@ Grows with the stages; zufuzz's design §15 ("File responsibilities", the
   it. With `coverage_out` (E2) it also keeps the campaign's counter sums,
   saturating at 255, and calls zufuzz's `coverage(hits)` before the driver
   starts, after each input that changes them, and before aborting on a
-  finding. E0's internal probes are still there (`zflf_driver_help`,
+  finding. Since zufuzz's Stage 9 it installs `zflf_cmp_hook()` with
+  zufuzz's `zufuzz_set_cmp_hook()` after registering the region, and
+  resolves libFuzzer's comparison hooks from the engine in use (its own,
+  or the preloaded one). E0's internal probes are still there (`zflf_driver_help`,
   `zflf_help_flags`, `zflf_region_size`, `zflf_global_symbol`,
   `zflf_libfuzzer_source`). It declares libFuzzer's interface itself
   rather than including its headers.
 - [`src/bridge_core.cpp`](src/bridge_core.cpp) is the bridge's R-free
   core (E4): the coverage sums, the Loaded-line parser, the model of which
-  processes run inputs, and the tee's copy loop, hidden symbols with no R
+  processes run inputs, the tee's copy loop, and `zflf_forward_cmp()`,
+  which turns a zufuzz comparison hint into a libFuzzer hook call (a byte
+  pair padded with zeros to the longer length, at most 64 bytes; an equal
+  pair dropped; `pc` the region base plus the site), hidden symbols with no R
   header. [`tools/bridge/driver.cpp`](tools/bridge/driver.cpp) tests it
   against the vendored libFuzzer's own `ParseFlags()` (it includes
-  `FuzzerDriver.cpp`) and `PrintModuleInfo()`; `mutation.yaml` mutates it
+  `FuzzerDriver.cpp`), `PrintModuleInfo()` and comparison tables (TORCW,
+  MMT, TORC8, read after the real hooks); `mutation.yaml` mutates it
   against that driver.
 - [`R/fuzz_libfuzzer.R`](R/fuzz_libfuzzer.R) is `libfuzzer_engine()`, the
   internal function zufuzz's `fuzz(engine = "libfuzzer")` finds by name and

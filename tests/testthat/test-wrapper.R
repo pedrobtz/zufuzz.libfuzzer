@@ -154,5 +154,8 @@ test_that("the driver's argv turns libFuzzer's leak re-runs off, before any othe
     driver_argv("/w.sh", c("-runs=5", "corpus", "-detect_leaks=1")),
     c("/w.sh", "-detect_leaks=0", "-runs=5", "corpus", "-detect_leaks=1")
   )
-  expect_identical(driver_argv("/w.sh", character()), c("/w.sh", "-detect_leaks=0"))
+  expect_identical(
+    driver_argv("/w.sh", character()),
+    c("/w.sh", "-detect_leaks=0")
+  )
 })
