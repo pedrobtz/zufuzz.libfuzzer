@@ -252,7 +252,12 @@ test_that("in an R with a sanitizer runtime, the check names where the callbacks
 test_that("on macOS, what DYLD_INSERT_LIBRARIES does is recorded", {
   skip_without_installed_companion()
   skip_if_not(identical(Sys.info()[["sysname"]], "Darwin"), "macOS only")
-  sip <- suppressWarnings(system2("csrutil", "status", stdout = TRUE, stderr = TRUE))
+  sip <- suppressWarnings(system2(
+    "csrutil",
+    "status",
+    stdout = TRUE,
+    stderr = TRUE
+  ))
   sip_on <- any(grepl("status: enabled", sip, fixed = TRUE))
   res <- run_harness(
     "harness-preload.R",
@@ -260,24 +265,52 @@ test_that("on macOS, what DYLD_INSERT_LIBRARIES does is recorded", {
     env = c(DYLD_INSERT_LIBRARIES = preload_path()),
     wd = campaign_dir(list(charToRaw("harmless")))
   )
-  drove <- grepl("INFO: zufuzz: libFuzzer from the preload", res$stderr, fixed = TRUE)
+  drove <- grepl(
+    "INFO: zufuzz: libFuzzer from the preload",
+    res$stderr,
+    fixed = TRUE
+  )
+  # With SIP off, dyld inserts the object into /bin/sh as well (Rscript
+  # starts R through it), an arm64e binary on Apple silicon that cannot
+  # load an arm64 library, and dyld ends it.
+  refused <- grepl(
+    "terminating because inserted dylib",
+    res$stderr,
+    fixed = TRUE
+  )
+  outcome <- if (drove) {
+    "drove the campaign"
+  } else if (refused) {
+    "was refused by dyld"
+  } else {
+    "did not reach R"
+  }
   # The outcome is recorded (roadmap, E3), not worked around: on the log,
   # with SIP's state, for the roadmap to cite.
   message(
     "macOS: SIP '",
     paste(trimws(sip), collapse = " "),
     "'; the preload ",
-    if (drove) "drove the campaign" else "did not reach R"
+    outcome
   )
-  if (!identical(res$status, 0L)) {
-    message("macOS: status ", res$status, "; stderr:\n", res$stderr)
+  if (refused) {
+    message(
+      "macOS: dyld: ",
+      grep("^dyld", strsplit(res$stderr, "\n")[[1L]], value = TRUE)[[1L]]
+    )
   }
-  # Whatever reaches R, the campaign runs to its budget.
-  expect_identical(res$status, 0L)
   expect_false(grepl("AddressSanitizer|double free", res$stderr))
   if (sip_on) {
     # Rscript starts R through /bin/sh, a protected program, and SIP
-    # removes the variable on the way.
+    # removes the variable on the way; the campaign runs to its budget.
     expect_false(drove)
+    expect_false(refused)
+    expect_identical(res$status, 0L)
+  } else if (refused) {
+    # Nothing ran: the variable is fatal to the shell, not to R.
+    expect_true(grepl("need 'arm64e'", res$stderr, fixed = TRUE))
+    expect_false(drove)
+  } else {
+    expect_identical(res$status, 0L)
   }
 })

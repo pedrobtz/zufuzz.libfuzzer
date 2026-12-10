@@ -218,11 +218,15 @@ into zufuzz's design when it next changes:
   preload, so the check names the executable instead. zufuzz's §10 said
   the preload "works there too"; corrected there by pedrobtz/zufuzz#108,
   with Stage 10's image as the evidence still to come.
-- **On macOS, SIP removes `DYLD_INSERT_LIBRARIES`** before R starts
-  (Rscript starts R through `/bin/sh`): seen locally with SIP enabled
-  (2026-12-10), not worked around. `test-preload.R` records the outcome
-  and SIP's state on each macOS leg (GitHub's runners do not report SIP
-  enabled), and asserts it only where SIP is on. macOS builds the object
+- **On macOS, `DYLD_INSERT_LIBRARIES` does not reach R through Rscript,**
+  which starts R through `/bin/sh` (2026-12-10, recorded, not worked
+  around). With SIP enabled (a maintainer's macOS 15) SIP removes the
+  variable there and the campaign runs without the preload. With SIP
+  disabled (GitHub's arm64 runner) dyld inserts the object into `/bin/sh`
+  too, an arm64e binary that cannot load an arm64 library, and ends the
+  shell ("incompatible architecture ... need 'arm64e'", status 2), so
+  nothing runs. `test-preload.R` logs the outcome and SIP's state on each
+  macOS leg and asserts the case it finds. macOS builds the object
   (`-dynamiclib`); Configuration B is Linux's.
 
 [design]: https://github.com/pedrobtz/zufuzz/blob/main/.agents/design.md

@@ -456,9 +456,10 @@ it judges a preloaded child, and passes `LD_PRELOAD` on as
   finds that object first (design, 2026-12-10).
 - **macOS**: with SIP enabled (a maintainer's macOS 15), SIP removes
   `DYLD_INSERT_LIBRARIES` before R starts, as expected, and the preload
-  does not drive. GitHub's macOS runners do not report SIP enabled;
-  `test-preload.R` logs the outcome there with SIP's state and asserts only
-  that the campaign runs to its budget.
+  does not drive. On GitHub's arm64 runner SIP is disabled, and dyld
+  inserts the arm64 object into the arm64e `/bin/sh` Rscript starts R
+  through, then ends the shell (status 2). `test-preload.R` logs the
+  outcome with SIP's state and asserts the case it finds.
 - **Configuration A on a clang-built R** cannot get native counters (the
   static runtime in R's executable precedes any preload); the startup
   check says so in the sanitizer jobs (`test-preload.R`'s sanitizer-only

@@ -349,7 +349,7 @@ Established by E3:
   (set by `tools/ci/platform.sh` on Ubuntu, which installs clang and its
   runtime) makes a missing piece an error; elsewhere it skips. On macOS it
   records what `DYLD_INSERT_LIBRARIES` does, with SIP's state (stripped
-  when SIP is on).
+  when SIP is on; with SIP off on arm64, fatal to the arm64e `/bin/sh`).
 - `test-build.R` is E0's: `nm` on the loaded shared object (defined
   `LLVMFuzzerRunDriver` and `__sanitizer_cov_8bit_counters_init`, no
   `main`), the driver's `-help=1` output against the vendored
