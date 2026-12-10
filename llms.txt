@@ -28,5 +28,10 @@ To link another libFuzzer instead of the vendored one, set
 `ZUFUZZ_CLANG=clang` (clang’s own `libclang_rt.fuzzer` archive) or
 `ZUFUZZ_LIBFUZZER_LIB=/path/to/libFuzzer.a` when installing.
 
-# 
+# Package index
+
+## All functions
+
+- [`preload_path()`](https://pedrobtz.github.io/zufuzz.libfuzzer/reference/preload_path.md)
+  : The object to preload for a sanitized target
 
