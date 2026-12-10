@@ -24,7 +24,7 @@ owns everything a CRAN package may not contain: vendored libFuzzer,
 `bridge.cpp` around `LLVMFuzzerRunDriver`, the signal reset, unwind
 protection, `abort()` on an escaped R error behind the fingerprint gate, the
 re-exec wrapper for `-fork`/`-jobs`/`-minimize_crash`, and the preload
-object. Its only R export is to be `preload_path()`; users reach it through
+object. Its only R export is `preload_path()`; users reach it through
 zufuzz's `fuzz(engine = "libfuzzer")` and `fuzz_file()`. It is distributed
 through r-universe and never submitted to CRAN. It depends on zufuzz (from
 E0) and on nothing else at run time.
@@ -51,7 +51,10 @@ campaign, and gave zufuzz's `minimize()` its `-minimize_crash` accelerator
 (2026-12-10) compares every E1-E2 fixture's outcome on macOS and on Linux
 with ASan preloaded against plain Linux's, and measures a `-fork`
 parent's memory over 10 000 escaped errors; its results are in the
-roadmap. Next is E3.
+roadmap. E3 (2026-12-10) adds `preload_path()` and Configuration B: the
+preload object ahead of the ASan runtime, and the startup check on
+libFuzzer's "Loaded N modules" line; its Docker criterion moved to zufuzz
+Stage 10 (roadmap, deviation). Next is E4.
 `DESCRIPTION` has `Depends: zufuzz` with `Remotes: pedrobtz/zufuzz` while
 zufuzz is not on CRAN.
 
@@ -141,6 +144,14 @@ Grows with the stages; zufuzz's design §15 ("File responsibilities", the
   calls with `run_input`, the libFuzzer arguments, the harness path and the
   wrapper path; it writes the re-exec wrapper (`write_wrapper()`) and makes
   it `argv[0]`.
+- [`src/preload.cpp`](src/preload.cpp) is the glue of `zufuzz_preload`
+  (`.so`, `.dylib` on macOS), which `src/Makevars.in` links from the same
+  libFuzzer objects without R, and
+  [`src/install.libs.R`](src/install.libs.R) installs under `preload/`;
+  [`R/preload.R`](R/preload.R) is `preload_path()`. The bridge's
+  `zflf_resolve_engine()` drives the libFuzzer the global scope resolves
+  (the preload's when one is loaded), and its startup check reads
+  libFuzzer's "Loaded" line through a pipe on fd 2 (E3).
 - [`R/zzz.R`](R/zzz.R) loads the shared object in `.onLoad()` with
   `library.dynam(local = FALSE)` (from `src/`, under `pkgload::load_all()`)
   and keeps its registered routines; `native()` looks one up.
@@ -257,6 +268,29 @@ Established by Gate A:
 - **A quick-tier stage is not seen under ASan.** The asan jobs run only
   in the full profile; #20 hid in E2 (quick) until Gate A's full run.
 
+Established by E3:
+
+- **The package's object is linked `-Bsymbolic` on Linux** (configure, when
+  R's C++ linker takes it). With the preload loaded the process has two
+  copies of libFuzzer; interposed, the package's constructors and
+  destructors acted on the preload's globals (an ASan double free at exit).
+- **Look a symbol up in the global scope through `zflf_global_lookup()`**
+  (the main program's handle), never `dlsym(RTLD_DEFAULT)`: glibc resolves
+  that in the caller's scope, and under `-Bsymbolic` the object itself
+  comes first, so it always answers with the package's own copy.
+- **The campaign runs on the libFuzzer the global scope resolves**
+  (`zflf_resolve_engine()`): driver and both registration calls from that
+  object's own handle. It is the copy a target loaded later binds to, and
+  the package's own when nothing is preloaded, which keeps Gate A's rule.
+- **The preload uses nothing of R's and defines nothing ASan intercepts.**
+  `LD_PRELOAD` reaches `/bin/sh` and every tool R's launcher runs, and ASan
+  is preloaded after it with `verify_asan_link_order=0`, safe only while its
+  interceptors are the first definitions. `test-preload.R` checks both.
+- **The startup check's pipe is put back at the first input**, in the main
+  thread, and its reader joined, so stderr is never reordered; it is off in
+  a parent that runs no input and under `-close_fd_mask` with bit 2. It
+  writes with `fprintf`, never R, since it can run from an `atexit` handler.
+
 - **`NEWS.md`'s heading is `# zufuzz.libfuzzer 0.0.0.9000`**: R 4.6 reads
   no entries under "(development version)" and `R CMD check` NOTEs it.
 
@@ -306,6 +340,16 @@ Established by Gate A:
   Ubuntu) makes a missing runtime an error rather than a skip. It skips
   under gctorture, which it would not exercise. A new E-stage fixture gets
   a case and a row there.
+- `test-preload.R` is E3's: the preload's symbols and dependencies by
+  `nm` and `objdump`/`otool`, then Configuration B on Linux with a target
+  built from `fixtures/native-asan.c` by clang
+  `-fsanitize=address,fuzzer-no-link` (`config_b()` in `helper-harness.R`),
+  judged by libFuzzer's own "Loaded" line against the harness's R sites,
+  and the overflow's `SUMMARY:` line on replay. `ZUFLF_PRELOAD_TEST=required`
+  (set by `tools/ci/platform.sh` on Ubuntu, which installs clang and its
+  runtime) makes a missing piece an error; elsewhere it skips. On macOS it
+  records what `DYLD_INSERT_LIBRARIES` does, with SIP's state (stripped
+  when SIP is on; with SIP off on arm64, fatal to the arm64e `/bin/sh`).
 - `test-build.R` is E0's: `nm` on the loaded shared object (defined
   `LLVMFuzzerRunDriver` and `__sanitizer_cov_8bit_counters_init`, no
   `main`), the driver's `-help=1` output against the vendored
@@ -342,11 +386,13 @@ The shared workflows this package calls:
   daily, and a `step` input on dispatch (E1) for the step-20 run a `full`
   stage needs.
 - `libfuzzer.yaml`, the package's own: `tools/ci/libfuzzer-linux.sh` on
-  Ubuntu (see Commands), gated through `changes.yml`.
+  Ubuntu (see Commands), gated through `changes.yml`; since E3 it also
+  checks each build's preload object and the `-Bsymbolic` link.
 - `platforms.yaml`: `platforms.yml` on macOS and Ubuntu (no Windows),
-  running `tools/ci/platform.sh`: Gate A's outcome comparison
-  (`tools/ci/gate-a-tests.R`, which fails on a skip the platform does not
-  excuse), with the ASan preload required on Ubuntu, and in the full
+  running `tools/ci/platform.sh`: Gate A's outcome comparison and E3's
+  Configuration B (`tools/ci/gate-a-tests.R`, which fails on a skip the
+  platform does not excuse), with the ASan preload and Configuration B
+  required on Ubuntu (clang and its runtime installed there), and in the full
   profile `tools/gate-a/memory.R` over 10 000 escaped errors on Ubuntu, and
   on macOS 10 000 on a dispatch and 1 000 otherwise (design, 2026-12-10).
   A dispatch needs the workflow on `main`.

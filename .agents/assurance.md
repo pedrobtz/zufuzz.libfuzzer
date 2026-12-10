@@ -16,8 +16,9 @@ re-executes) and `lifecycle` (the driver and the counter region it
 registers, which live as long as the process). E2 (2026-12-09) adds the
 fingerprint gate, the per-input controls, the coverage report and the
 `-minimize_crash` path of zufuzz's `minimize()`. Gate A (2026-12-10)
-adds the platform comparison and the fork parent's memory. Stage E4
-completes the file.
+adds the platform comparison and the fork parent's memory. E3
+(2026-12-10) adds the preload object, Configuration B and the startup
+check. Stage E4 completes the file.
 
 ## Kinds
 
@@ -66,6 +67,10 @@ One row per boundary the package crosses. An oracle knows the answer:
 | `minimize()` through `-minimize_crash`           | the fixture's own edge between two errors (6 bytes), and a log of the inputs libFuzzer's minimizing steps ran | tests/testthat/test-minimize.R |
 | the bridge on each platform (Gate A): macOS with Apple clang, Linux with ASan in `LD_PRELOAD` | plain Linux's outcome of every E1–E2 fixture (status, artifacts, sidecars, libFuzzer's and zufuzz's lines), checked on each plain Linux leg | tests/testthat/test-gate-a.R |
 | the `-fork` parent over 10 000 escaped errors (Gate A) | its own memory, the median over the second tenth of the errors against the last tenth, within libFuzzer's corpus bytes plus 1 MiB, and open fds on Linux; run by platforms.yaml in the full profile | tools/gate-a/memory.R |
+| the preload object (`preload_path()`), loaded into every process a run starts | `nm`: libFuzzer's interface and the glue defined, none of the functions ASan intercepts, no R symbol referenced, no libR needed (objdump / otool); `libfuzzer.yaml` for the vendored and the clang-archive builds | tests/testthat/test-preload.R; tools/ci/libfuzzer-linux.sh |
+| a sanitized target's counters, through the preload (Configuration B) | libFuzzer's own `INFO: Loaded N modules (M inline 8-bit counters)` line in the child against the fixture's R site count: two modules and M above the sites with the preload ahead of clang's ASan runtime, one module and M equal to them without it; ASan's `SUMMARY:` line of the overflow, the same on the artifact's replay | tests/testthat/test-preload.R (platforms.yaml, Ubuntu, required) |
+| the startup check's report | libFuzzer's Loaded line in the same stderr: the bridge's native count is M minus the sites, and its warning names where the global scope resolves the sancov registration (the ASan runtime, or the driving libFuzzer when no target is instrumented) | tests/testthat/test-preload.R |
+| `DYLD_INSERT_LIBRARIES` on macOS | the outcome recorded, not worked around, with SIP's state in the log: with SIP on the preload does not drive (removed before R starts) and the campaign runs to its budget; with SIP off on arm64, dyld refuses the arm64 object in the arm64e `/bin/sh` and ends it | tests/testthat/test-preload.R (macOS legs) |
 <!-- markdownlint-enable MD013 -->
 
 ## Objects

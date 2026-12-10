@@ -1,5 +1,22 @@
 # zufuzz.libfuzzer 0.0.0.9000
 
+* `preload_path()`, the package's one export, returns the preload object
+  for a target package built with AddressSanitizer on a stock R (zufuzz's
+  Configuration B, Stage E3, #6): libFuzzer and a small glue, nothing of
+  R's. Preloaded ahead of the ASan runtime
+  (`LD_PRELOAD=<preload_path()>:<runtime>`, with
+  `ASAN_OPTIONS=...:verify_asan_link_order=0`), its sancov callbacks come
+  before the runtime's, so a target built with
+  `-fsanitize=address,fuzzer-no-link` registers its counters with libFuzzer
+  and its heap overflows become `crash-` artifacts. When the preload is
+  loaded, the bridge drives it rather than its own copy.
+* Under a sanitizer runtime or a preload, the bridge reads libFuzzer's
+  `INFO: Loaded N modules (M inline 8-bit counters)` line at the first
+  input, reports how many native counters arrived, and warns when none did,
+  saying where the target's callbacks went instead. On Linux the package's
+  shared object is linked `-Bsymbolic`, so its own copy of libFuzzer and a
+  preloaded one keep their globals apart.
+
 * The bridge behaves the same on macOS (Apple clang) and on Linux with an
   ASan runtime in `LD_PRELOAD` as on plain Linux, fixture for fixture, and
   a `-fork` campaign's parent holds its memory over 10 000 escaped R

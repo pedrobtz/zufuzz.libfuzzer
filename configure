@@ -68,7 +68,51 @@ else
   SOURCE=""
 fi
 
+# The preload object (Stage E3, preload_path()): the same libFuzzer, linked
+# with src/preload.cpp into an object of its own that uses no R. A
+# -dynamiclib on macOS, which can be inserted where R's bundles cannot.
+case "$(uname -s)" in
+  Darwin)
+    PRELOAD_EXT=".dylib"
+    PRELOAD_LDFLAGS="-dynamiclib -undefined dynamic_lookup"
+    PRELOAD_LIBS=""
+    ;;
+  *)
+    PRELOAD_EXT=".so"
+    PRELOAD_LDFLAGS="-shared"
+    PRELOAD_LIBS="-lpthread"
+    ;;
+esac
+if [ -n "$LIB" ]; then
+  PRELOAD_INFO="external $(basename "$LIB")"
+else
+  PRELOAD_INFO="$(sed -n 's/^Tag: //p' src/libfuzzer/VERSION) (vendored)"
+fi
+
+# -Bsymbolic where R's C++ linker takes it (GNU ld, gold, lld; not macOS's,
+# whose two-level namespace already binds an object to itself): with a
+# preload, this object's own copy of libFuzzer must keep its globals to
+# itself, or the two copies build and destroy one set of them twice.
+SYMBOLIC=""
+: "${R_HOME:=$(R RHOME)}"
+CXX17=$("$R_HOME/bin/R" CMD config CXX17 2>/dev/null || true)
+if [ -n "$CXX17" ]; then
+  tmp=$(mktemp -d)
+  echo 'int zflf_probe(void) { return 0; }' > "$tmp/probe.cpp"
+  if $CXX17 -shared -fPIC -Wl,-Bsymbolic -o "$tmp/probe.so" "$tmp/probe.cpp" \
+       >/dev/null 2>&1; then
+    SYMBOLIC="-Wl,-Bsymbolic"
+  fi
+  rm -rf "$tmp"
+fi
+echo "zufuzz.libfuzzer: preload object zufuzz_preload$PRELOAD_EXT; linker flag: ${SYMBOLIC:-none}"
+
 sed -e "s|@ZUFUZZ_OBJECTS@|$OBJS|" \
+    -e "s|@ZUFUZZ_SYMBOLIC@|$SYMBOLIC|" \
+    -e "s|@ZUFUZZ_PRELOAD_EXT@|$PRELOAD_EXT|" \
+    -e "s|@ZUFUZZ_PRELOAD_LDFLAGS@|$PRELOAD_LDFLAGS|" \
+    -e "s|@ZUFUZZ_PRELOAD_LIBS@|$PRELOAD_LIBS|" \
+    -e "s|@ZUFUZZ_PRELOAD_INFO@|$PRELOAD_INFO|" \
     -e "s|@ZUFUZZ_LIBS@|$LIBS|" \
     -e "s|@ZUFUZZ_SOURCE@|$SOURCE|" \
     src/Makevars.in > src/Makevars
