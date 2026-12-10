@@ -361,10 +361,13 @@ E3 and zufuzz's companion-dependent stages can build on it.
   | --- | --- | --- | --- | --- | --- |
   | Ubuntu, x86_64 (CI) | 10 000 | 87 936 KiB (VmRSS) | 0 KiB over 8 004 | 5 to 6 | 1 619 s |
   | macOS, arm64 (CI, full on a pull request) | 1 000 | 83 778 KiB (footprint) | 0 KiB over 794 | n/a | 226 s |
+| macOS, arm64 (CI, [dispatch on `0970405`](https://github.com/pedrobtz/zufuzz.libfuzzer/actions/runs/48450250818)) | 10 000 | 83 714 KiB (footprint) | 0 KiB over 8 024 | n/a | 1 618 s |
+| Ubuntu, x86_64 (same dispatch) | 10 000 | 88 008 KiB (VmRSS) | 0 KiB over 8 005 | 5 | 1 989 s |
   | macOS, x86_64 (a maintainer's Mac) | 10 000 | 77 092 KiB (footprint) | 4 KiB over 8 016 (0.5 B an error) | n/a | 5 210 s |
 
   macOS's 10 000 in CI runs on a dispatch of `platforms.yaml`, which
-  needs the workflow on `main` (design, 2026-12-10). A parent leaking
+  needs the workflow on `main` (design, 2026-12-10); the first, on the
+  merge commit, is in the table. A parent leaking
   64 KiB a second failed the script (5 336 KiB over 161 errors).
 
 ## Stage E3 — Preload object and Configuration B
