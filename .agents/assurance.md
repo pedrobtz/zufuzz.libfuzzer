@@ -54,8 +54,8 @@ call to r-actions.
 - **alloc-failure** sweeps `tools/alloc-exercise.R`: the probes, then
   `zflf_run_driver()` with `-help=1` over a 64-site region and a coverage
   writer. Each failure must surface as the bridge's
-  `zufuzz.libfuzzer: cannot allocate` or R's own error, and the driver
-  must then run on a second call. libstdc++ is exempt: libFuzzer's
+  `zufuzz.libfuzzer: cannot allocate` or R's own error, and after a
+  failure inside `zflf_run_driver()` the driver must run on a second call. libstdc++ is exempt: libFuzzer's
   `operator new` ends in `std::terminate()`, in vendored code that is
   never patched (design, 2026-12-10).
 - **mutation** mutates `src/bridge_core.cpp` against

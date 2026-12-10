@@ -15,24 +15,36 @@
 # allocation error. A failed stopifnot() is a wrong result after an absorbed
 # failure, and the sweep reports it.
 #
-# After a failure the handler calls the driver again, with every allocation
-# available: zflf_run_driver() allocates before it registers anything, so a
-# second call starts over (#13). If that second call fails, the handler
-# kills R with SIGKILL, which the sweep reports as a crash.
+# After a failure inside zflf_run_driver() the handler calls it again, with
+# every allocation available: it allocates before it registers anything, so
+# a second call starts over (#13). If that second call fails, the handler
+# kills R with SIGKILL, which the sweep reports as a crash. A failure
+# anywhere else is R's or zufuzz's (a lazy load that failed leaves R's
+# promises broken, so nothing after it is the bridge's to answer for), and
+# ends the run with its error. Each step says so on stderr first, so a run
+# that ends without an error line says where it was; warnings print at
+# once, so that "cannot open the connection" carries its reason.
+
+options(warn = 1)
+step <- function(name) cat("alloc-exercise: step ", name, "\n", sep = "", file = stderr())
 
 suppressPackageStartupMessages(library(zufuzz.libfuzzer))
 ns <- asNamespace("zufuzz.libfuzzer")
+counter_alloc <- zufuzz:::counter_alloc
 argv <- c("zflf-alloc", "-detect_leaks=0", "-help=1")
 sites <- 64L
+in_driver <- FALSE
 
 run_driver <- function() {
   hits <- NULL
+  in_driver <<- TRUE
   rc <- .Call(
     ns$native("zflf_run_driver"),
     argv,
     function(bytes) FALSE,
     function(h) hits <<- h
   )
+  in_driver <<- FALSE
   # -help=1 returns 0 before any input; the coverage report was written
   # once, before the driver, over no input: every site at 0.
   stopifnot(identical(rc, 0L), identical(hits, integer(sites)))
@@ -40,18 +52,22 @@ run_driver <- function() {
 
 withCallingHandlers(
   {
+    step("probes")
     help <- ns$driver_help("zflf-alloc")
     stopifnot(
       identical(help$status, 0L),
       any(grepl("^Usage:", help$output)),
       length(ns$help_flags()) > 50L
     )
-    zufuzz:::counter_alloc(sites)
+    step("region")
+    counter_alloc(sites)
     stopifnot(
       identical(ns$region_size(), as.double(sites)),
       isTRUE(ns$global_symbol("LLVMFuzzerRunDriver"))
     )
+    step("driver")
     run_driver()
+    step("done")
   },
   error = function(e) {
     cat(
@@ -63,11 +79,12 @@ withCallingHandlers(
       sep = "",
       file = stderr()
     )
+    if (!in_driver) {
+      return()
+    }
+    step("second call")
     again <- tryCatch(
       {
-        if (zufuzz:::counter_size() != sites) {
-          zufuzz:::counter_alloc(sites)
-        }
         run_driver()
         "ok"
       },

@@ -298,24 +298,26 @@ test_that("in an R with a sanitizer runtime, the check names where the callbacks
     res$stderr,
     fixed = TRUE
   ))
-  # Which of the two reasons, by nm on R's own executable (#25): a runtime
-  # linked into R (clang's static ASan) defines the registration call
-  # there; a shared one (GCC's libasan) is named by its path.
+  # Which of the three reasons (#25), by where the registration call is
+  # defined, read with nm from R's executable and the shared objects it
+  # needs, in the order the global scope searches them: R's executable
+  # (clang's static ASan); a shared runtime, named by its path (GCC's
+  # libasan); or neither, so it resolves to the driving libFuzzer itself
+  # (a UBSan-only R, whose runtime defines no sancov callback).
   skip_without_nm()
   exe <- file.path(R.home("bin"), "exec", "R")
-  in_exe <- "__sanitizer_cov_8bit_counters_init" %in%
-    names(defined_symbols(exe))
-  if (in_exe) {
+  definer <- sancov_definer(exe)
+  reason <- log_line(res$stderr, "no native counters appeared")
+  if (identical(definer, "exe")) {
+    expect_match(reason, "R's executable \\S*/exec/R defines")
+  } else if (!is.na(definer)) {
     expect_match(
-      res$stderr,
-      "no native counters appeared: R's executable \\S*/exec/R defines"
+      reason,
+      paste0("sancov callbacks resolve to \\S*", basename(definer)),
+      info = definer
     )
   } else {
-    expect_true(grepl(
-      "no native counters appeared: a target's sancov callbacks resolve to /",
-      res$stderr,
-      fixed = TRUE
-    ))
+    expect_match(reason, "no target built with -fsanitize=fuzzer-no-link")
   }
 })
 

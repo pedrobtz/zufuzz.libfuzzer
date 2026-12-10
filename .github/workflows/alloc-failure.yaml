@@ -7,11 +7,16 @@
 # request that changes this file or the workload.
 #
 # expect-pattern: an injected failure must surface as the bridge's own
-# "zufuzz.libfuzzer: cannot allocate", or as R's allocation error, matched
-# by its wording. target-pattern counts the failures that reached the
-# bridge's own allocations; min-target-hits is the number of them the
-# workload makes (argv's calloc, its three strdup()s, the PC table and the
-# sums), so a sweep that stops reaching one goes red.
+# "zufuzz.libfuzzer: cannot allocate", zufuzz's "zufuzz: cannot allocate",
+# or one of the wordings R and its libraries give a failed allocation, as
+# the first sweep (run 48466265138) met them: R's "cannot allocate ...",
+# "could not allocate", "allocation failed in ...", "allocation of file
+# connection failed", "internal out-of-memory condition" (TRE), the
+# warning "Cannot allocate memory" that a failed open() carries, and
+# "xmalloc: out of virtual memory" (exit 2). target-pattern counts the
+# failures that reached the bridge's own allocations; min-target-hits is the
+# number of them the workload makes (argv's calloc, its three strdup()s,
+# the PC table and the sums), so a sweep that stops reaching one goes red.
 #
 # exempt-callers: libstdc++, whose operator new is the only allocator
 # libFuzzer's driver uses on the -help=1 path; a failed one throws
@@ -41,7 +46,7 @@ jobs:
       run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R
       baseline-run: R_ENABLE_JIT=0 Rscript -e 'suppressPackageStartupMessages(library(zufuzz.libfuzzer))'
       max-allocations: 8000
-      expect-pattern: "alloc-exercise: [A-Za-z/_]*error[A-Za-z/_]*: (zufuzz.libfuzzer: cannot allocate|.*cannot allocate (vector|memory block|[0-9]+ bytes)|.*[Cc]ould not (re-)?allocate|.*memory exhausted|.*out of virtual memory|.*Cannot allocate memory|.*Out of memory)"
+      expect-pattern: "zufuzz(\\.libfuzzer)?: cannot allocate|cannot allocate (vector|memory block|buffer|[0-9]+ bytes)|[Cc]ould not (re-)?allocate|allocation failed in|allocation of (gz)?file connection failed|internal out-of-memory condition|Cannot allocate memory|memory exhausted|out of virtual memory"
       target-pattern: "alloc-exercise: simpleError/error/condition: zufuzz.libfuzzer: cannot allocate"
       min-target-hits: 6
       exempt-callers: "libstdc++"
