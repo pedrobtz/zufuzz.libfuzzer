@@ -30,7 +30,9 @@
 # fixed = TRUE.
 
 options(warn = 1)
-step <- function(name) cat("alloc-exercise: step ", name, "\n", sep = "", file = stderr())
+step <- function(name) {
+  cat("alloc-exercise: step ", name, "\n", sep = "", file = stderr())
+}
 
 suppressPackageStartupMessages(library(zufuzz.libfuzzer))
 ns <- asNamespace("zufuzz.libfuzzer")
@@ -97,7 +99,12 @@ withCallingHandlers(
     # A driver that already ran (the failure came after it) refuses a
     # second run, as it must.
     if (!identical(again, "ok") && !grepl("already run", again, fixed = TRUE)) {
-      cat("alloc-exercise: the second call failed:", again, "\n", file = stderr())
+      cat(
+        "alloc-exercise: the second call failed:",
+        again,
+        "\n",
+        file = stderr()
+      )
       tools::pskill(Sys.getpid(), tools::SIGKILL)
     }
   }
