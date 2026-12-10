@@ -48,7 +48,7 @@
 </div>
 <div class="section level2">
 <h2 id="current-state">Current state<a class="anchor" aria-label="anchor" href="#current-state"></a></h2>
-<p>Stages E0, E1 and E2 of <a href=".agents/roadmap.html"><code>.agents/roadmap.md</code></a> are done (2026-12-09): libFuzzer vendored from LLVM 18.1.8 and linked into the shared object, and the bridge that runs a campaign: <code>Rscript harness.R corpus/</code> with <code>fuzz(engine = "libfuzzer")</code> is a libFuzzer campaign, its findings libFuzzer’s <code>crash-</code>/<code>timeout-</code> artifacts, and <code>-fork</code>, <code>-jobs</code> and <code>-minimize_crash</code> re-execute through the wrapper. It needs zufuzz’s dispatch to the companion (pedrobtz/zufuzz#104). E2 tests the fingerprint gate and the per-input controls in-process, writes <code>coverage_out</code> during a campaign, and gave zufuzz’s <code>minimize()</code> its <code>-minimize_crash</code> accelerator (zufuzz’s side in the zufuzz pull request the roadmap names). Next is Gate A. <code>DESCRIPTION</code> has <code>Depends: zufuzz</code> with <code>Remotes: pedrobtz/zufuzz</code> while zufuzz is not on CRAN.</p>
+<p>Stages E0, E1 and E2 of <a href=".agents/roadmap.html"><code>.agents/roadmap.md</code></a> are done (2026-12-09): libFuzzer vendored from LLVM 18.1.8 and linked into the shared object, and the bridge that runs a campaign: <code>Rscript harness.R corpus/</code> with <code>fuzz(engine = "libfuzzer")</code> is a libFuzzer campaign, its findings libFuzzer’s <code>crash-</code>/<code>timeout-</code> artifacts, and <code>-fork</code>, <code>-jobs</code> and <code>-minimize_crash</code> re-execute through the wrapper. It needs zufuzz’s dispatch to the companion (pedrobtz/zufuzz#104). E2 tests the fingerprint gate and the per-input controls in-process, writes <code>coverage_out</code> during a campaign, and gave zufuzz’s <code>minimize()</code> its <code>-minimize_crash</code> accelerator (zufuzz’s side in the zufuzz pull request the roadmap names). Gate A (2026-12-10) compares every E1-E2 fixture’s outcome on macOS and on Linux with ASan preloaded against plain Linux’s, and measures a <code>-fork</code> parent’s memory over 10 000 escaped errors; its results are in the roadmap. Next is E3. <code>DESCRIPTION</code> has <code>Depends: zufuzz</code> with <code>Remotes: pedrobtz/zufuzz</code> while zufuzz is not on CRAN.</p>
 </div>
 <div class="section level2">
 <h2 id="versions-and-dependents">Versions and dependents<a class="anchor" aria-label="anchor" href="#versions-and-dependents"></a></h2>
@@ -65,6 +65,8 @@
 <div class="sourceCode" id="cb2"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="va">ZUFLF_TEST_PRELUDE</span><span class="op">=</span><span class="va">$PWD</span>/tests/testthat/fixtures/prelude.R <span class="dt">\</span></span>
 <span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>  <span class="ex">Rscript</span> <span class="at">--vanilla</span> tests/testthat/fixtures/harness-error.R corpus <span class="at">-runs</span><span class="op">=</span>100</span></code></pre></div>
 <p>The step-20 gctorture run a <code>full</code> stage asks for is a dispatch with an input: <code>gh workflow run gctorture.yml --ref &lt;branch&gt; -f step=20</code>.</p>
+<p>Gate A’s leak measurement, from the package root once both packages are installed (about 0.6 s an error on macOS; <code>PASS</code> or <code>FAIL</code> last, exit 1 on <code>FAIL</code>):</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="ex">Rscript</span> tools/gate-a/memory.R 10000 memory.tsv</span></code></pre></div>
 <p><code>sh tools/ci/libfuzzer-linux.sh</code> is the Linux build gate CI runs (<code>libfuzzer.yaml</code>): GCC with R’s default flags and with <code>-Wall -pedantic</code>, warning-free, the interface checked with <code>nm</code>, then the <code>ZUFUZZ_CLANG</code> override. It needs Linux, GCC as R’s compiler, clang with its runtime archives, and zufuzz installed; on macOS run it in an <code>ubuntu:24.04</code> container with <code>r-base-dev</code>, <code>clang</code> and <code>libclang-rt-18-dev</code>.</p>
 </div>
 <div class="section level2">
@@ -110,6 +112,9 @@
 <li><p><strong><code>coverage_out</code> is rewritten when the sums change, never from an exit handler.</strong> libFuzzer zeroes the region before each input, and ends a timeout, a native crash, an OOM and an interrupt with <code>_Exit()</code>; an <code>atexit</code> writer would miss every path but <code>-runs</code>. zufuzz’s design §6.</p></li>
 <li><p><strong>The gate and the per-input controls are zufuzz’s <code>run_input()</code>.</strong> The bridge only returns when it returns FALSE; never re-implement them here.</p></li>
 <li><p><strong><code>zflf_run_driver</code> takes three arguments</strong>: argv, <code>run_input</code> and <code>coverage</code> (a function or NULL).</p></li>
+</ul><p>Established by Gate A:</p>
+<ul><li><p><strong>argv[1] is <code>-detect_leaks=0</code></strong> (<code>driver_argv()</code>). Never drop it: under any sanitizer runtime libFuzzer would run each input R allocates in twice, and <code>before_each</code>, <code>rng_seed</code>, <code>gc_torture</code> and <code>coverage_out</code> would no longer match run-once (#20). A user’s later <code>-detect_leaks=1</code> wins, by design.</p></li>
+<li><p><strong>A quick-tier stage is not seen under ASan.</strong> The asan jobs run only in the full profile; #20 hid in E2 (quick) until Gate A’s full run.</p></li>
 <li><p><strong><code>NEWS.md</code>’s heading is <code># zufuzz.libfuzzer 0.0.0.9000</code></strong>: R 4.6 reads no entries under “(development version)” and <code>R CMD check</code> NOTEs it.</p></li>
 </ul></div>
 <div class="section level2">
@@ -124,10 +129,12 @@
 <li>
 <code>test-bridge.R</code>, <code>test-signals.R</code>, <code>test-reexec.R</code> and <code>test-wrapper.R</code> are E1’s; the first three skip under <code>devtools::test()</code> unless the installed copy is current (see Commands).</li>
 <li>
+<code>test-gate-a.R</code> is Gate A’s: every E1-E2 fixture run again and reduced to an outcome (status, artifacts, sidecars, the lines libFuzzer and zufuzz print), compared with <code>plain_linux</code>, the table in that file, which every plain Linux leg checks. On Linux it runs each case a second time with the compiler’s ASan runtime in <code>LD_PRELOAD</code> (<code>asan_preload()</code>, <code>detect_leaks=0</code>), except in an R that already has a sanitizer runtime; <code>ZUFLF_GATE_A_PRELOAD=required</code> (set by <code>tools/ci/platform.sh</code> on Ubuntu) makes a missing runtime an error rather than a skip. It skips under gctorture, which it would not exercise. A new E-stage fixture gets a case and a row there.</li>
+<li>
 <code>test-build.R</code> is E0’s: <code>nm</code> on the loaded shared object (defined <code>LLVMFuzzerRunDriver</code> and <code>__sanitizer_cov_8bit_counters_init</code>, no <code>main</code>), the driver’s <code>-help=1</code> output against the vendored <code>FuzzerFlags.def</code> and the <code>argv[0]</code> passed, zufuzz’s region size through <code>R_GetCCallable()</code> against zufuzz’s own <code>counter_size()</code>, and global symbol resolution. It sets zufuzz’s region with <code>zufuzz:::counter_alloc()</code> and restores it.</li>
 <li>
 <code>helper-nm.R</code> reads <code>nm -D</code> (Linux) or <code>nm -g</code> (macOS) in POSIX format; <code>test-helper-nm.R</code> keeps it from passing vacuously.</li>
-<li>The suite takes about two minutes, nearly all of it the campaigns (the <code>-fork</code> run about 15 seconds); <code>R CMD check</code> adds about a minute, most of it compiling libFuzzer.</li>
+<li>The suite takes about three minutes (Gate A’s doubles the campaigns, and triples them on Linux), nearly all of it the campaigns (the <code>-fork</code> run about 15 seconds); <code>R CMD check</code> adds about a minute, most of it compiling libFuzzer.</li>
 </ul></div>
 <div class="section level2">
 <h2 id="continuous-integration">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration"></a></h2>
@@ -140,6 +147,8 @@
 <code>gctorture.yml</code>: the example caller, wide step on pull requests, step 100 daily, and a <code>step</code> input on dispatch (E1) for the step-20 run a <code>full</code> stage needs.</li>
 <li>
 <code>libfuzzer.yaml</code>, the package’s own: <code>tools/ci/libfuzzer-linux.sh</code> on Ubuntu (see Commands), gated through <code>changes.yml</code>.</li>
+<li>
+<code>platforms.yaml</code>: <code>platforms.yml</code> on macOS and Ubuntu (no Windows), running <code>tools/ci/platform.sh</code>: Gate A’s outcome comparison (<code>tools/ci/gate-a-tests.R</code>, which fails on a skip the platform does not excuse), with the ASan preload required on Ubuntu, and in the full profile <code>tools/gate-a/memory.R</code> over 10 000 escaped errors on Ubuntu, and on macOS 10 000 on a dispatch and 1 000 otherwise (design, 2026-12-10). A dispatch needs the workflow on <code>main</code>.</li>
 <li>
 <code>assurance.yaml</code>: <code>assurance.yml</code> with <code>ungated-jobs: fail</code>, over <a href=".agents/assurance.html"><code>.agents/assurance.md</code></a>.</li>
 <li>

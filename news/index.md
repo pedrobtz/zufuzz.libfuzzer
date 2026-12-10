@@ -2,6 +2,18 @@
 
 ## zufuzz.libfuzzer 0.0.0.9000
 
+- The bridge behaves the same on macOS (Apple clang) and on Linux with
+  an ASan runtime in `LD_PRELOAD` as on plain Linux, fixture for
+  fixture, and a `-fork` campaign’s parent holds its memory over 10 000
+  escaped R errors (Gate A,
+  [\#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5)).
+- Under a sanitizer runtime (an ASan-built R, or ASan preloaded) each
+  input now runs once, as under run-once, so `before_each`, `rng_seed`,
+  `gc_torture` and `coverage_out` agree with it: the companion passes
+  libFuzzer `-detect_leaks=0` before every other flag, since libFuzzer
+  otherwise re-ran nearly every R input to look for leaks
+  ([\#20](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/20)). A
+  harness’s own `-detect_leaks=1` still turns it back on.
 - Findings carry the same fingerprints as under zufuzz’s other engines,
   and the per-input controls work in-process (Stage E2,
   [\#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4)): with
