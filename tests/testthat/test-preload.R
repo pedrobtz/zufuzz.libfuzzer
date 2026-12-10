@@ -208,6 +208,57 @@ test_that("with the preload and no instrumented target, the check says so", {
   ))
 })
 
+# #23: the check is on exactly where libFuzzer's driver runs inputs itself,
+# which tools/bridge/driver compares with libFuzzer's own ParseFlags(); these
+# two show the bridge hands the driver's argv to that decision. Under E3's
+# reading, any -workers or -fork made the process a parent and the check
+# stayed off.
+test_that("-workers without -jobs runs inputs here, so the check is on (#23)", {
+  skip_without_installed_companion()
+  b <- config_b()
+  res <- run_harness(
+    "harness-preload.R",
+    c("-seed=1", "-runs=20", "-workers=2"),
+    env = config_b_env(b, target = FALSE),
+    wd = campaign_dir(list(charToRaw("harmless")))
+  )
+  expect_identical(res$status, 0L)
+  n <- loaded_line(res$stderr)
+  expect_true(grepl(
+    sprintf(
+      "INFO: zufuzz: native counters: 0 in 0 modules (R sites: %d)",
+      n[["sites"]]
+    ),
+    res$stderr,
+    fixed = TRUE
+  ))
+})
+
+test_that("-fork given input files runs them here, so the check is on (#23)", {
+  skip_without_installed_companion()
+  b <- config_b()
+  wd <- campaign_dir()
+  writeBin(charToRaw("harmless"), file.path(wd, "input"))
+  res <- run_harness(
+    "harness-preload.R",
+    c("-fork=1", "input"),
+    env = config_b_env(b, target = FALSE),
+    wd = wd,
+    corpus = FALSE
+  )
+  expect_identical(res$status, 0L)
+  expect_true(grepl("Running: input", res$stderr, fixed = TRUE))
+  n <- loaded_line(res$stderr)
+  expect_true(grepl(
+    sprintf(
+      "INFO: zufuzz: native counters: 0 in 0 modules (R sites: %d)",
+      n[["sites"]]
+    ),
+    res$stderr,
+    fixed = TRUE
+  ))
+})
+
 test_that("in a plain R with no preload, the check stays off", {
   skip_without_installed_companion()
   skip_if(child_sanitized(), "R has a sanitizer runtime (a sanitizer job)")
@@ -247,6 +298,25 @@ test_that("in an R with a sanitizer runtime, the check names where the callbacks
     res$stderr,
     fixed = TRUE
   ))
+  # Which of the two reasons, by nm on R's own executable (#25): a runtime
+  # linked into R (clang's static ASan) defines the registration call
+  # there; a shared one (GCC's libasan) is named by its path.
+  skip_without_nm()
+  exe <- file.path(R.home("bin"), "exec", "R")
+  in_exe <- "__sanitizer_cov_8bit_counters_init" %in%
+    names(defined_symbols(exe))
+  if (in_exe) {
+    expect_match(
+      res$stderr,
+      "no native counters appeared: R's executable \\S*/exec/R defines"
+    )
+  } else {
+    expect_true(grepl(
+      "no native counters appeared: a target's sancov callbacks resolve to /",
+      res$stderr,
+      fixed = TRUE
+    ))
+  }
 })
 
 test_that("on macOS, what DYLD_INSERT_LIBRARIES does is recorded", {
