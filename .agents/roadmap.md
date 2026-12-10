@@ -40,7 +40,7 @@ These come from zufuzz's roadmap and hold for every stage:
 | E2 | [In-process sidecars, fingerprint gate, per-input controls](#stage-e2--in-process-sidecars-fingerprint-gate-per-input-controls) | quick | [#4](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/4) | [#18](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/18) | 2026-12-09 |
 | A | [Gate A — Bridge viable in R](#gate-a--bridge-viable-in-r) | full | [#5](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/5) | [#19](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/19) | 2026-12-10 |
 | E3 | [Preload object and Configuration B](#stage-e3--preload-object-and-configuration-b) | quick | [#6](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/6) | [#22](https://github.com/pedrobtz/zufuzz.libfuzzer/pull/22) | 2026-12-10 |
-| E4 | [Assurance](#stage-e4--assurance) | quick | [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7) | | |
+| E4 | [Assurance](#stage-e4--assurance) | quick | [#7](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/7) | | 2026-12-10 |
 | E5 | [Full CI](#stage-e5--full-ci) | full | [#8](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/8) | | |
 | E6 | [v0.1.0 readiness](#stage-e6--v010-readiness) | full | [#9](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/9) | | |
 | E7 | [Review](#stage-e7--review) | full | [#10](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/10) | | |
@@ -497,6 +497,16 @@ the package declares.
 
 **Design.** The shared assurance rules; zufuzz [§14][d14].
 
+**Outcome (2026-12-10).** analyzers is clang's static analyzer in
+`libfuzzer.yaml` (#12; r-actions' reads C only), alloc-failure sweeps
+`tools/alloc-exercise.R` (#13), and mutation mutates the bridge's R-free
+core, moved to `src/bridge_core.cpp` for it, against `tools/bridge/driver`,
+whose oracle is libFuzzer's own `ParseFlags()` and `PrintModuleInfo()`
+(#14); decisions in the design. The driver found that the startup check
+misjudged which processes run inputs (#23), a bug fixed here with its
+tests rather than a feature. Of the native-coverage gaps, #25 is closed
+here and #24 moved under "After 0.1.0".
+
 ## Stage E5 — Full CI
 
 **Issue.** [#8](https://github.com/pedrobtz/zufuzz.libfuzzer/issues/8),
@@ -622,6 +632,13 @@ since the package is never submitted.
   coverage as a documented feature in 0.2, or restrict it to the Docker
   image. No experimental code becomes a package dependency. Design: zufuzz
   [§10][d10], [§16][d16] item 7.
+- **The startup check's system-call failures** (#24): `pipe()`, `dup()`,
+  `dup2()` and `pthread_create()` failing in `zflf_tee_start()`, `dup()`
+  in `driver_help()`, `realpath()` in `zflf_is_executable()`. Moved here
+  at E4 (2026-12-10): on each the check turns itself off and the campaign
+  runs as without it, so the worst outcome is a missing advisory line, not
+  a wrong result; the oracle needs a fault-injection shim the suite does
+  not have.
 - An R-level custom mutator API, behind the bridge's
   `LLVMFuzzerCustomMutator` / `LLVMFuzzerCustomCrossOver` hooks (design §4):
   0.2, per zufuzz [§2][d2] "0.1.0 excludes".
