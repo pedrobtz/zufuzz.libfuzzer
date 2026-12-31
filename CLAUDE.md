@@ -441,7 +441,7 @@ The shared workflows this package calls:
   analyzers check is `libfuzzer.yaml`'s clang analyzer),
   `cran-special.yml` and `vendor.yml` over `tools/vendor/verify`.
 - `gctorture.yml`: the example caller, wide step on pull requests, step 100
-  daily, and a `step` input on dispatch (E1) for the step-20 run a `full`
+  weekly, and a `step` input on dispatch (E1) for the step-20 run a `full`
   stage needs.
 - `libfuzzer.yaml`, the package's own: `tools/ci/libfuzzer-linux.sh` on
   Ubuntu (see Commands), gated through `changes.yml`; since E3 it also
