@@ -171,7 +171,7 @@
 <li>
 <code>native-checks.yml</code>: <code>sanitizers.yml</code> (with <code>asan</code>, and <code>tools/ubsan.supp</code> for three null-pointer sites in the vendored libFuzzer), <code>valgrind.yml</code> (with <code>tools/valgrind.supp</code>: cli’s ticker thread and ps’s process scan under <code>processx::run(cleanup_tree = TRUE)</code>, nothing of this package’s), <code>lto.yml</code>, <code>rchk.yml</code> (zufuzz through <code>github-packages</code>, the vendored objects excluded), <code>analyzers.yml</code> (C only, so it analyses nothing; the analyzers check is <code>libfuzzer.yaml</code>’s clang analyzer), <code>cran-special.yml</code> and <code>vendor.yml</code> over <code>tools/vendor/verify</code>.</li>
 <li>
-<code>gctorture.yml</code>: the example caller, wide step on pull requests, step 100 daily, and a <code>step</code> input on dispatch (E1) for the step-20 run a <code>full</code> stage needs.</li>
+<code>gctorture.yml</code>: the example caller, wide step on pull requests, step 100 weekly, and a <code>step</code> input on dispatch (E1) for the step-20 run a <code>full</code> stage needs.</li>
 <li>
 <code>libfuzzer.yaml</code>, the package’s own: <code>tools/ci/libfuzzer-linux.sh</code> on Ubuntu (see Commands), gated through <code>changes.yml</code>; since E3 it also checks each build’s preload object and the <code>-Bsymbolic</code> link. Since E4 it also runs <code>tools/ci/analyze.sh</code> (clang’s static analyzer, the analyzers check) and <code>tools/bridge/driver</code> under ASan and UBSan.</li>
 <li>
