@@ -12,7 +12,10 @@
 # with $MULL_CC; libFuzzer's sources and the driver with clang++-18, which
 # also links the C++ runtime. RUNS keeps each mutant's run near a second.
 on:
+  # On a pull request, only `full-ci` runs this, once; a push does not
+  # (ci.md, Lean PRs).
   pull_request:
+    types: [labeled]
     paths:
       - .github/workflows/mutation.yaml
       - src/bridge_core.cpp
@@ -27,6 +30,10 @@ permissions:
 
 jobs:
   mutation:
+    if: >-
+      github.event_name != 'pull_request'
+      || (github.event.action != 'synchronize'
+        && contains(github.event.pull_request.labels.*.name, 'full-ci'))
     uses: pedrobtz/r-actions/.github/workflows/mutation.yml@v1
     with:
       build: >-
